@@ -37,7 +37,7 @@ jobs:
         with:
           api-level: 33
           target: android-tv
-          arch: x86_64
+          arch: x86
           profile: tv_1080p
           ram-size: 2048M
           heap-size: 256M
@@ -51,8 +51,8 @@ jobs:
 
             APK_TO_INSTALL="M-Assahtout-TV.apk"
             if ! adb install -r "$APK_TO_INSTALL"; then
-              echo "Install failed (likely ABI mismatch on x86_64 emulator); building x86_64 native core and patching APK..."
-              rustup target add x86_64-linux-android || true
+              echo "Install failed (likely ABI mismatch on x86 emulator); building x86 native core and patching APK..."
+              rustup target add i686-linux-android || true
               if ! command -v cargo-ndk >/dev/null 2>&1; then
                 cargo install cargo-ndk --locked
               fi
@@ -60,11 +60,11 @@ jobs:
               NDK_DIR=$(ls -d "${SDK_ROOT}"/ndk/* 2>/dev/null | sort -V | tail -n 1)
               export ANDROID_NDK_HOME="$NDK_DIR"
               export ANDROID_NDK_ROOT="$NDK_DIR"
-              mkdir -p patch_apk/lib/x86_64
-              cargo ndk -t x86_64 --platform 26 -o patch_apk/lib build -p streamtube-android --release
+              mkdir -p patch_apk/lib/x86
+              cargo ndk -t x86 --platform 26 -o patch_apk/lib build -p streamtube-android --release
               rm -f M-Assahtout-TV-patched.apk
               cp "$APK_TO_INSTALL" M-Assahtout-TV-patched.apk
-              (cd patch_apk && zip -0 ../M-Assahtout-TV-patched.apk lib/x86_64/libstreamtube_core.so)
+              (cd patch_apk && zip -0 ../M-Assahtout-TV-patched.apk lib/x86/libstreamtube_core.so)
               BUILD_TOOLS_DIR=$(ls -d "${SDK_ROOT}"/build-tools/* | sort -V | tail -n 1)
               "${BUILD_TOOLS_DIR}/zipalign" -f 4 M-Assahtout-TV-patched.apk M-Assahtout-TV-aligned.apk
               keytool -genkeypair -v -keystore debug_tv.keystore -storepass android -keypass android \
@@ -72,8 +72,8 @@ jobs:
                 -dname "CN=Android Debug,O=Android,C=US"
               "${BUILD_TOOLS_DIR}/apksigner" sign --ks debug_tv.keystore \
                 --ks-pass pass:android --key-pass pass:android \
-                --out M-Assahtout-TV-x86_64.apk M-Assahtout-TV-aligned.apk
-              APK_TO_INSTALL="M-Assahtout-TV-x86_64.apk"
+                --out M-Assahtout-TV-x86.apk M-Assahtout-TV-aligned.apk
+              APK_TO_INSTALL="M-Assahtout-TV-x86.apk"
               adb install -r "$APK_TO_INSTALL"
             fi
 
