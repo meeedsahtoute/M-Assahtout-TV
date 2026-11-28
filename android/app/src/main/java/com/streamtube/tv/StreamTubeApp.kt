@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 
 class StreamTubeApp : Application(), ImageLoaderFactory {
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val initReady = CompletableDeferred<InitInfoDto?>()
 
     private val _incomingRoutes = MutableSharedFlow<ResolvedUrlDto>(extraBufferCapacity = 16)

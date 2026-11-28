@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import com.streamtube.tv.core.AuthStatusDto
 import com.streamtube.tv.core.HistoryEntryDto
 import com.streamtube.tv.core.LocalPlaylistDto
 import com.streamtube.tv.core.NativeBridge
@@ -39,6 +40,7 @@ import com.streamtube.tv.core.VideoItemDto
 import com.streamtube.tv.ui.ErrorPane
 import com.streamtube.tv.ui.LoadingPane
 import com.streamtube.tv.ui.StColors
+import com.streamtube.tv.ui.TvAccountButton
 import com.streamtube.tv.ui.TvButton
 import com.streamtube.tv.ui.TvChip
 import com.streamtube.tv.ui.TvTextField
@@ -50,6 +52,8 @@ import kotlinx.coroutines.launch
 fun LibraryScreen(
     contentFocusRequester: FocusRequester,
     railFocusRequester: FocusRequester,
+    authStatus: AuthStatusDto = AuthStatusDto(),
+    onOpenAuth: () -> Unit = {},
     onPlayVideo: (VideoItemDto) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -91,7 +95,8 @@ fun LibraryScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text("Library", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = StColors.TextPrimary)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                TvAccountButton(authStatus = authStatus, onClick = onOpenAuth)
                 TvButton(label = "+ New Playlist", onClick = { showCreate = !showCreate })
                 if (selectedTab == -1L && history.isNotEmpty()) {
                     TvButton(

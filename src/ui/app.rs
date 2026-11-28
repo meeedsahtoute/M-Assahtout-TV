@@ -3124,7 +3124,7 @@ impl AppView {
                             .w(px(if hero { 520. } else if wide { 420. } else { 380. }))
                             .max_h(px(if hero { 640. } else { 520. }))
                             .when(!hero, |d| d.overflow_y_scroll().p_5())
-                            .when(hero, |d| d.overflow_hidden())
+                            .when(hero, |d| d.overflow_y_scroll())
                             .rounded(px(if hero { 20. } else { 12. }))
                             .bg(p.surface2)
                             .shadow_2xl()

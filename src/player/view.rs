@@ -1054,7 +1054,8 @@ impl PlayerView {
         let vol_open = !narrow || self.vol_hover || self.drag_vol;
         let hide_time = narrow && vol_open && bar_w < 400.0;
         let compact = bar_w > 0.0 && bar_w < 760.0;
-        let label_jump = bar_w >= 900.0;
+        let label_jump = bar_w >= 980.0;
+        let label_highlights = bar_w >= 960.0;
 
         // seek bar: one segment per chapter (2px gaps), hovered chapter grows
         let active = hover.is_some() || self.drag_seek.is_some();
@@ -1252,6 +1253,7 @@ impl PlayerView {
             .flex()
             .flex_1()
             .min_w_0()
+            .overflow_hidden()
             .items_center()
             .gap_1()
             .child(ctl_btn("c-play", if paused { "play" } else { "pause" }).on_click({
@@ -1346,7 +1348,7 @@ impl PlayerView {
             .flex_none()
             .items_center()
             .gap_1()
-            .when_some(jump_to.filter(|_| bar_w >= 380.0), |d, t| {
+            .when_some(jump_to.filter(|_| bar_w >= 620.0), |d, t| {
                 d.child(
                     div()
                         .id("c-jump")
@@ -1452,7 +1454,7 @@ impl PlayerView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if highlights_mode { black() } else { white() })
                         .child(icon("sparkles").size_4().text_color(if highlights_mode { black() } else { hsla(0.125, 1.0, 0.65, 1.0) }))
-                        .when(!narrow, |b| b.child(hl_lbl))
+                        .when(label_highlights, |b| b.child(hl_lbl))
                         .tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Auto-Highlight Reel")).build(window, cx))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.player.update(cx, |p, cx| p.toggle_highlights(cx));
@@ -1565,6 +1567,7 @@ impl PlayerView {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap_2()
                     .h_12()
                     // keep clicks on the control row from reaching the click-to-pause layer,
                     // and presses from starting its press-and-hold 2x timer: the row eats
@@ -1695,13 +1698,14 @@ impl PlayerView {
                     cx.notify();
                 }))
         };
+        let menu_max_h = (f32::from(self.area.get().size.height) - 96.0).clamp(240.0, 580.0);
         let mut panel = div()
             .id("player-menu")
             .absolute()
             .right_3()
             .bottom(px(64.))
             .w(px(300.))
-            .max_h(px(380.))
+            .max_h(px(menu_max_h))
             .overflow_y_scroll()
             .py_2()
             .rounded_xl()

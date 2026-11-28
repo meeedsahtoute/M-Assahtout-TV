@@ -49,6 +49,7 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
+import com.streamtube.tv.core.AuthStatusDto
 import com.streamtube.tv.core.NativeBridge
 import com.streamtube.tv.core.ProgressEntryDto
 import com.streamtube.tv.core.RawItemDto
@@ -57,6 +58,7 @@ import com.streamtube.tv.core.VideoItemDto
 import com.streamtube.tv.ui.ErrorPane
 import com.streamtube.tv.ui.LoadingPane
 import com.streamtube.tv.ui.StColors
+import com.streamtube.tv.ui.TvAccountButton
 import com.streamtube.tv.ui.TvButton
 import com.streamtube.tv.ui.VideoCard
 import kotlinx.coroutines.launch
@@ -66,6 +68,9 @@ import kotlinx.coroutines.launch
 fun SubscriptionsScreen(
     contentFocusRequester: FocusRequester,
     railFocusRequester: FocusRequester,
+    authStatus: AuthStatusDto = AuthStatusDto(),
+    authRefreshNonce: Int = 0,
+    onOpenAuth: () -> Unit = {},
     onPlayVideo: (VideoItemDto) -> Unit,
     onOpenChannel: (String) -> Unit
 ) {
@@ -112,6 +117,12 @@ fun SubscriptionsScreen(
         }
     }
 
+    LaunchedEffect(authRefreshNonce) {
+        if (authRefreshNonce > 0) {
+            refreshFeed()
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -121,14 +132,20 @@ fun SubscriptionsScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text("Subscriptions (${subs.size})", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = StColors.TextPrimary)
-            TvButton(
-                label = if (refreshing) "Refreshing…" else "Refresh All",
-                onClick = { if (!refreshing) refreshFeed() },
-                selected = refreshing,
-                modifier = Modifier
-                    .then(if (subs.isEmpty()) Modifier.focusRequester(contentFocusRequester) else Modifier)
-                    .focusProperties { left = railFocusRequester }
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                TvAccountButton(
+                    authStatus = authStatus,
+                    onClick = onOpenAuth,
+                    modifier = Modifier
+                        .then(if (subs.isEmpty()) Modifier.focusRequester(contentFocusRequester) else Modifier)
+                        .focusProperties { left = railFocusRequester }
+                )
+                TvButton(
+                    label = if (refreshing) "Refreshing…" else "Refresh All",
+                    onClick = { if (!refreshing) refreshFeed() },
+                    selected = refreshing
+                )
+            }
         }
 
         if (subs.isNotEmpty()) {
@@ -205,10 +222,31 @@ fun SubscriptionsScreen(
 
         when {
             loading -> LoadingPane("Loading subscriptions…")
-            items.isEmpty() -> ErrorPane(
-                "No subscription videos yet. Subscribe to channels, sign in via Settings, or import NewPipe/OPML via the Companion QR page.",
-                onRetry = { refreshFeed() }
-            )
+            items.isEmpty() -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
+                ) {
+                    Text(
+                        text = if (authStatus.tvSignedIn) {
+                            "No subscription videos yet. Subscribe to channels or sync your YouTube account."
+                        } else {
+                            "Sign in with Google to sync your YouTube subscriptions, or subscribe to channels locally."
+                        },
+                        color = StColors.TextSecondary,
+                        fontSize = 15.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (!authStatus.tvSignedIn) {
+                            TvButton(label = "Sign In with Google", selected = true, onClick = onOpenAuth)
+                        }
+                        TvButton(label = "Refresh", selected = authStatus.tvSignedIn, onClick = { refreshFeed() })
+                    }
+                }
+            }
             else -> {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 250.dp),

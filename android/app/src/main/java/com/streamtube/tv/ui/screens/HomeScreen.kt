@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import com.streamtube.tv.core.AuthStatusDto
 import com.streamtube.tv.core.ExploreCategoryDto
 import com.streamtube.tv.core.FeedCache
 import com.streamtube.tv.core.NativeBridge
@@ -45,6 +46,7 @@ import com.streamtube.tv.core.VideoItemDto
 import com.streamtube.tv.ui.ErrorPane
 import com.streamtube.tv.ui.LoadingPane
 import com.streamtube.tv.ui.StColors
+import com.streamtube.tv.ui.TvAccountButton
 import com.streamtube.tv.ui.TvButton
 import com.streamtube.tv.ui.TvChip
 import com.streamtube.tv.ui.VideoCard
@@ -58,6 +60,9 @@ import kotlinx.coroutines.launch
 fun HomeScreen(
     contentFocusRequester: FocusRequester,
     railFocusRequester: FocusRequester,
+    authStatus: AuthStatusDto = AuthStatusDto(),
+    authRefreshNonce: Int = 0,
+    onOpenAuth: () -> Unit = {},
     onPlayVideo: (VideoItemDto) -> Unit,
     onOpenChannel: (String) -> Unit,
     onOpenPlaylist: (String) -> Unit,
@@ -148,6 +153,12 @@ fun HomeScreen(
         load(chip = "for_you", cont = null, forceSpinner = items.isEmpty())
     }
 
+    LaunchedEffect(authRefreshNonce) {
+        if (authRefreshNonce > 0) {
+            load(chip = selectedChip, cont = null, forceSpinner = false)
+        }
+    }
+
     // Infinite scroll prefetch 1 row ahead cleanly on D-Pad Down
     LaunchedEffect(gridState, continuation, items.size) {
         snapshotFlow {
@@ -190,12 +201,19 @@ fun HomeScreen(
                 fontWeight = FontWeight.Bold,
                 color = StColors.TextPrimary
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                TvAccountButton(
+                    authStatus = authStatus,
+                    onClick = onOpenAuth,
+                    modifier = Modifier.focusProperties {
+                        left = railFocusRequester
+                        down = firstChipFocus
+                    }
+                )
                 TvButton(
                     label = "Search",
                     onClick = onOpenSearch,
                     modifier = Modifier.focusProperties {
-                        left = railFocusRequester
                         down = firstChipFocus
                     }
                 )

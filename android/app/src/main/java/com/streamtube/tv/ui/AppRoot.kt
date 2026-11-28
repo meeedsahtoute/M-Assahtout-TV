@@ -1,5 +1,7 @@
 package com.streamtube.tv.ui
 
+import android.app.Activity
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -18,17 +20,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -52,8 +59,12 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.streamtube.tv.R
 import com.streamtube.tv.StreamTubeApp
+import com.streamtube.tv.core.AuthStatusDto
 import com.streamtube.tv.core.FeedCache
 import com.streamtube.tv.core.NativeBridge
 import com.streamtube.tv.core.ResolvedUrlDto
@@ -68,6 +79,8 @@ import com.streamtube.tv.ui.screens.SearchScreen
 import com.streamtube.tv.ui.screens.SettingsScreen
 import com.streamtube.tv.ui.screens.ShortsScreen
 import com.streamtube.tv.ui.screens.SubscriptionsScreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 enum class RailDestination(val label: String, val icon: ImageVector) {
     HOME("Home", TvIcons.Home),
@@ -90,13 +103,32 @@ private val RailExpandedWidth = 216.dp
 private val RailItemShape = RoundedCornerShape(10.dp)
 private val RailFocusBorder = Border(BorderStroke(2.dp, Color.White))
 private val RailIdleBorder = Border(BorderStroke(2.dp, Color.Transparent))
+private const val PREFS_NAME = "streamtube_tv_prefs"
+private const val KEY_AUTH_ONBOARDING_SEEN = "onboarding_auth_seen"
 
 @Composable
 fun AppRoot() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
+
     var settings by remember { mutableStateOf(SettingsDto()) }
+    var authStatus by remember { mutableStateOf(AuthStatusDto()) }
+    var authLoaded by remember { mutableStateOf(false) }
+    var authRefreshNonce by remember { mutableIntStateOf(0) }
+
+    var showSplash by remember { mutableStateOf(true) }
+    var mountMainUi by remember { mutableStateOf(false) }
+    var homeRevealProgress by remember { mutableStateOf(0f) }
+
+    var showAuthOverlay by remember { mutableStateOf(false) }
+    var firstRunWelcome by remember { mutableStateOf(false) }
+    var exitHintVisible by remember { mutableStateOf(false) }
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+
     val backStack = remember { mutableStateListOf<Route>(Route.Tab(RailDestination.HOME)) }
     val contentFocusRequester = remember { FocusRequester() }
+    val railAccountFocus = remember { FocusRequester() }
     val railFocusRequesters = remember {
         RailDestination.entries.associateWith { FocusRequester() }
     }
@@ -108,6 +140,37 @@ fun AppRoot() {
         NativeBridge.getSettings().onSuccess { s ->
             settings = s
             FeedCache.writeSettings(context, s)
+        }
+        NativeBridge.getAuthStatus().onSuccess { st ->
+            authStatus = st
+        }
+        authLoaded = true
+    }
+
+    // Show optional first-run Google Sign-In / Guest gate once splash finishes if signed out
+    LaunchedEffect(showSplash, authLoaded) {
+        if (!showSplash && authLoaded) {
+            if (!authStatus.tvSignedIn && !prefs.getBoolean(KEY_AUTH_ONBOARDING_SEEN, false)) {
+                firstRunWelcome = true
+                showAuthOverlay = true
+            } else {
+                pendingContentFocus = true
+            }
+        }
+    }
+
+    fun markOnboardingSeen() {
+        prefs.edit().putBoolean(KEY_AUTH_ONBOARDING_SEEN, true).apply()
+    }
+
+    fun openAuth(isWelcome: Boolean = false) {
+        firstRunWelcome = isWelcome
+        showAuthOverlay = true
+    }
+
+    fun refreshAuthFromNative() {
+        scope.launch {
+            NativeBridge.getAuthStatus().onSuccess { authStatus = it }
         }
     }
 
@@ -141,120 +204,251 @@ fun AppRoot() {
         }
     }
 
+    LaunchedEffect(exitHintVisible) {
+        if (exitHintVisible) {
+            delay(2500L)
+            exitHintVisible = false
+        }
+    }
+
     val currentRoute = backStack.lastOrNull() ?: Route.Tab(RailDestination.HOME)
 
-    LaunchedEffect(currentRoute, pendingContentFocus) {
-        if (pendingContentFocus && currentRoute !is Route.Player) {
+    LaunchedEffect(currentRoute, pendingContentFocus, mountMainUi, showSplash, showAuthOverlay) {
+        if (pendingContentFocus && mountMainUi && !showSplash && !showAuthOverlay && currentRoute !is Route.Player) {
             kotlinx.coroutines.yield()
             runCatching { contentFocusRequester.requestFocus() }
             pendingContentFocus = false
         }
     }
 
-    BackHandler(enabled = backStack.size > 1 && currentRoute !is Route.Player) {
-        backStack.removeAt(backStack.lastIndex)
+    // Layered Back navigation: collapse rail -> pop backstack -> return Home -> double-back to exit
+    BackHandler(enabled = !showSplash && !showAuthOverlay && railExpanded && currentRoute !is Route.Player) {
+        railExpanded = false
+        pendingContentFocus = true
     }
 
-    BackHandler(enabled = backStack.size == 1 && currentRoute is Route.Tab && currentRoute.dest != RailDestination.HOME) {
+    BackHandler(enabled = !showSplash && !showAuthOverlay && !railExpanded && backStack.size > 1 && currentRoute !is Route.Player) {
+        backStack.removeAt(backStack.lastIndex)
+        pendingContentFocus = true
+    }
+
+    BackHandler(
+        enabled = !showSplash && !showAuthOverlay && !railExpanded &&
+            backStack.size == 1 && currentRoute is Route.Tab && currentRoute.dest != RailDestination.HOME
+    ) {
         navigate(Route.Tab(RailDestination.HOME))
+        pendingContentFocus = true
+    }
+
+    BackHandler(
+        enabled = !showSplash && !showAuthOverlay && !railExpanded &&
+            backStack.size == 1 && currentRoute is Route.Tab && currentRoute.dest == RailDestination.HOME
+    ) {
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressMs <= 2500L) {
+            (context as? Activity)?.finish()
+        } else {
+            lastBackPressMs = now
+            exitHintVisible = true
+        }
     }
 
     StreamTubeTheme(accentHex = settings.accent) {
-        if (currentRoute is Route.Player) {
-            PlayerScreen(
-                initialVideo = currentRoute.video,
-                playlistId = currentRoute.playlistId,
-                onPlayVideo = { v, pid -> navigate(Route.Player(v, pid)) },
-                onOpenChannel = { cid -> navigate(Route.Channel(cid)) },
-                onExit = {
-                    if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
-                    else navigate(Route.Tab(RailDestination.HOME))
-                }
-            )
-        } else {
-            val activeTab = (currentRoute as? Route.Tab)?.dest
-            val activeRailFocus = railFocusRequesters[activeTab ?: RailDestination.HOME]
-                ?: railFocusRequesters.getValue(RailDestination.HOME)
-
-            // Zero-reflow spatial layout: content sits strictly at start=72.dp; expanding the
-            // rail overlays its label drawer cleanly on top without relayouting the video grid.
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(StColors.Background)
-            ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(if (showSplash && !mountMainUi) Color.Black else StColors.Background)
+        ) {
+            if (mountMainUi) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = RailCollapsedWidth)
+                        .focusProperties { canFocus = !showSplash && !showAuthOverlay }
+                        .graphicsLayer {
+                            alpha = if (showSplash) homeRevealProgress.coerceIn(0f, 1f) else 1f
+                        }
                 ) {
-                    when (currentRoute) {
-                        is Route.Tab -> when (currentRoute.dest) {
-                            RailDestination.HOME -> HomeScreen(
-                                contentFocusRequester = contentFocusRequester,
-                                railFocusRequester = activeRailFocus,
-                                onPlayVideo = { v -> navigate(Route.Player(v)) },
-                                onOpenChannel = { cid -> navigate(Route.Channel(cid)) },
-                                onOpenPlaylist = { pid -> navigate(Route.Playlist(pid)) },
-                                onOpenSearch = { navigate(Route.Tab(RailDestination.SEARCH)) }
-                            )
-                            RailDestination.SUBSCRIPTIONS -> SubscriptionsScreen(
-                                contentFocusRequester = contentFocusRequester,
-                                railFocusRequester = activeRailFocus,
-                                onPlayVideo = { v -> navigate(Route.Player(v)) },
-                                onOpenChannel = { cid -> navigate(Route.Channel(cid)) }
-                            )
-                            RailDestination.SEARCH -> SearchScreen(
-                                contentFocusRequester = contentFocusRequester,
-                                railFocusRequester = activeRailFocus,
-                                onPlayVideo = { v -> navigate(Route.Player(v)) },
-                                onOpenChannel = { cid -> navigate(Route.Channel(cid)) },
-                                onOpenPlaylist = { pid -> navigate(Route.Playlist(pid)) }
-                            )
-                            RailDestination.SHORTS -> ShortsScreen(
-                                onOpenInFullPlayer = { v -> navigate(Route.Player(v)) },
-                                onOpenChannel = { cid -> navigate(Route.Channel(cid)) }
-                            )
-                            RailDestination.LIBRARY -> LibraryScreen(
-                                contentFocusRequester = contentFocusRequester,
-                                railFocusRequester = activeRailFocus,
-                                onPlayVideo = { v -> navigate(Route.Player(v)) }
-                            )
-                            RailDestination.SETTINGS -> SettingsScreen(
-                                onSettingsChanged = { s ->
-                                    settings = s
+                    if (currentRoute is Route.Player) {
+                        PlayerScreen(
+                            initialVideo = currentRoute.video,
+                            playlistId = currentRoute.playlistId,
+                            onPlayVideo = { v, pid -> navigate(Route.Player(v, pid)) },
+                            onOpenChannel = { cid -> navigate(Route.Channel(cid)) },
+                            onExit = {
+                                if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                else navigate(Route.Tab(RailDestination.HOME))
+                                pendingContentFocus = true
+                            }
+                        )
+                    } else {
+                        val activeTab = (currentRoute as? Route.Tab)?.dest
+                        val activeRailFocus = railFocusRequesters[activeTab ?: RailDestination.HOME]
+                            ?: railFocusRequesters.getValue(RailDestination.HOME)
+
+                        // Zero-reflow spatial layout with TV overscan-safe margins
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(StColors.Background)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = RailCollapsedWidth, top = 6.dp, bottom = 6.dp, end = 12.dp)
+                            ) {
+                                when (currentRoute) {
+                                    is Route.Tab -> when (currentRoute.dest) {
+                                        RailDestination.HOME -> HomeScreen(
+                                            contentFocusRequester = contentFocusRequester,
+                                            railFocusRequester = activeRailFocus,
+                                            authStatus = authStatus,
+                                            authRefreshNonce = authRefreshNonce,
+                                            onOpenAuth = { openAuth(false) },
+                                            onPlayVideo = { v -> navigate(Route.Player(v)) },
+                                            onOpenChannel = { cid -> navigate(Route.Channel(cid)) },
+                                            onOpenPlaylist = { pid -> navigate(Route.Playlist(pid)) },
+                                            onOpenSearch = { navigate(Route.Tab(RailDestination.SEARCH)) }
+                                        )
+                                        RailDestination.SUBSCRIPTIONS -> SubscriptionsScreen(
+                                            contentFocusRequester = contentFocusRequester,
+                                            railFocusRequester = activeRailFocus,
+                                            authStatus = authStatus,
+                                            authRefreshNonce = authRefreshNonce,
+                                            onOpenAuth = { openAuth(false) },
+                                            onPlayVideo = { v -> navigate(Route.Player(v)) },
+                                            onOpenChannel = { cid -> navigate(Route.Channel(cid)) }
+                                        )
+                                        RailDestination.SEARCH -> SearchScreen(
+                                            contentFocusRequester = contentFocusRequester,
+                                            railFocusRequester = activeRailFocus,
+                                            onPlayVideo = { v -> navigate(Route.Player(v)) },
+                                            onOpenChannel = { cid -> navigate(Route.Channel(cid)) },
+                                            onOpenPlaylist = { pid -> navigate(Route.Playlist(pid)) }
+                                        )
+                                        RailDestination.SHORTS -> ShortsScreen(
+                                            onOpenInFullPlayer = { v -> navigate(Route.Player(v)) },
+                                            onOpenChannel = { cid -> navigate(Route.Channel(cid)) }
+                                        )
+                                        RailDestination.LIBRARY -> LibraryScreen(
+                                            contentFocusRequester = contentFocusRequester,
+                                            railFocusRequester = activeRailFocus,
+                                            authStatus = authStatus,
+                                            onOpenAuth = { openAuth(false) },
+                                            onPlayVideo = { v -> navigate(Route.Player(v)) }
+                                        )
+                                        RailDestination.SETTINGS -> SettingsScreen(
+                                            onSettingsChanged = { s ->
+                                                settings = s
+                                            },
+                                            onAuthChanged = {
+                                                refreshAuthFromNative()
+                                                authRefreshNonce += 1
+                                            }
+                                        )
+                                    }
+                                    is Route.Channel -> ChannelScreen(
+                                        channelId = currentRoute.channelId,
+                                        onBack = {
+                                            if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                            pendingContentFocus = true
+                                        },
+                                        onPlayVideo = { v -> navigate(Route.Player(v)) },
+                                        onOpenPlaylist = { pid -> navigate(Route.Playlist(pid)) }
+                                    )
+                                    is Route.Playlist -> PlaylistScreen(
+                                        playlistId = currentRoute.playlistId,
+                                        onBack = {
+                                            if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                            pendingContentFocus = true
+                                        },
+                                        onPlayVideo = { v, pid -> navigate(Route.Player(v, pid)) }
+                                    )
+                                    is Route.Player -> Unit
                                 }
+                            }
+
+                            CollapsibleNavigationRail(
+                                selected = activeTab,
+                                expanded = railExpanded,
+                                authStatus = authStatus,
+                                railFocusRequesters = railFocusRequesters,
+                                railAccountFocus = railAccountFocus,
+                                contentFocusRequester = contentFocusRequester,
+                                onExpandedChange = { railExpanded = it },
+                                onSelect = { dest ->
+                                    pendingContentFocus = true
+                                    navigate(Route.Tab(dest))
+                                },
+                                onOpenAuth = { openAuth(false) },
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .zIndex(2f)
                             )
                         }
-                        is Route.Channel -> ChannelScreen(
-                            channelId = currentRoute.channelId,
-                            onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) },
-                            onPlayVideo = { v -> navigate(Route.Player(v)) },
-                            onOpenPlaylist = { pid -> navigate(Route.Playlist(pid)) }
-                        )
-                        is Route.Playlist -> PlaylistScreen(
-                            playlistId = currentRoute.playlistId,
-                            onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) },
-                            onPlayVideo = { v, pid -> navigate(Route.Player(v, pid)) }
-                        )
-                        is Route.Player -> Unit
                     }
                 }
+            }
 
-                CollapsibleNavigationRail(
-                    selected = activeTab,
-                    expanded = railExpanded,
-                    railFocusRequesters = railFocusRequesters,
-                    contentFocusRequester = contentFocusRequester,
-                    onExpandedChange = { railExpanded = it },
-                    onSelect = { dest ->
-                        pendingContentFocus = true
-                        navigate(Route.Tab(dest))
+            if (showAuthOverlay) {
+                AuthOverlay(
+                    authStatus = authStatus,
+                    isFirstRunWelcome = firstRunWelcome,
+                    onAuthUpdated = { fresh ->
+                        authStatus = fresh
+                        if (fresh.tvSignedIn) markOnboardingSeen()
                     },
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .zIndex(2f)
+                    onSynced = {
+                        authRefreshNonce += 1
+                    },
+                    onContinueAsGuest = {
+                        markOnboardingSeen()
+                        showAuthOverlay = false
+                        firstRunWelcome = false
+                        pendingContentFocus = true
+                    },
+                    onDismiss = {
+                        markOnboardingSeen()
+                        showAuthOverlay = false
+                        firstRunWelcome = false
+                        pendingContentFocus = true
+                    }
                 )
+            }
+
+            if (exitHintVisible && !showSplash && !showAuthOverlay) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 36.dp)
+                        .zIndex(40f)
+                        .background(Color(0xE6212121), RoundedCornerShape(24.dp))
+                        .padding(horizontal = 22.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        text = "Press Back again to exit M. ASSAHTOUT TV",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            if (showSplash) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(100f)
+                ) {
+                    SplashScreen(
+                        onMountHome = { mountMainUi = true },
+                        onHomeTransitionProgress = { p -> homeRevealProgress = p },
+                        onFinished = {
+                            mountMainUi = true
+                            homeRevealProgress = 1f
+                            showSplash = false
+                        }
+                    )
+                }
             }
         }
     }
@@ -265,10 +459,13 @@ fun AppRoot() {
 private fun CollapsibleNavigationRail(
     selected: RailDestination?,
     expanded: Boolean,
+    authStatus: AuthStatusDto,
     railFocusRequesters: Map<RailDestination, FocusRequester>,
+    railAccountFocus: FocusRequester,
     contentFocusRequester: FocusRequester,
     onExpandedChange: (Boolean) -> Unit,
     onSelect: (RailDestination) -> Unit,
+    onOpenAuth: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -293,7 +490,7 @@ private fun CollapsibleNavigationRail(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .padding(horizontal = 10.dp, vertical = 16.dp),
+                .padding(horizontal = 10.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -324,7 +521,7 @@ private fun CollapsibleNavigationRail(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
 
             val entries = RailDestination.entries
             entries.forEachIndexed { index, dest ->
@@ -338,7 +535,7 @@ private fun CollapsibleNavigationRail(
                         .focusProperties {
                             right = contentFocusRequester
                             if (index == 0) up = req
-                            if (index == entries.lastIndex) down = req
+                            if (index == entries.lastIndex) down = railAccountFocus
                         },
                     shape = ClickableSurfaceDefaults.shape(RailItemShape),
                     colors = ClickableSurfaceDefaults.colors(
@@ -374,6 +571,79 @@ private fun CollapsibleNavigationRail(
                                 modifier = Modifier.graphicsLayer { alpha = labelAlpha }
                             )
                         }
+                    }
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            // Dedicated Google Account / Sign-In entry at bottom of Navigation Rail
+            val signedIn = authStatus.tvSignedIn
+            val accLabel = authStatus.tvAccount?.name?.takeIf { it.isNotBlank() } ?: "Account"
+            val avatarUrl = authStatus.tvAccount?.avatar?.takeIf { it.isNotBlank() }
+            Surface(
+                onClick = onOpenAuth,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(railAccountFocus)
+                    .focusProperties {
+                        right = contentFocusRequester
+                        up = railFocusRequesters.getValue(entries.last())
+                        down = railAccountFocus
+                    },
+                shape = ClickableSurfaceDefaults.shape(RailItemShape),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = if (signedIn) StColors.Chip else accent.copy(alpha = 0.2f),
+                    focusedContainerColor = if (signedIn) StColors.Hover else accent,
+                    contentColor = Color.White,
+                    focusedContentColor = Color.White
+                ),
+                border = ClickableSurfaceDefaults.border(
+                    border = Border(BorderStroke(1.5.dp, if (signedIn) Color.Transparent else accent.copy(alpha = 0.6f))),
+                    focusedBorder = RailFocusBorder
+                ),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (signedIn && avatarUrl != null) {
+                        val req = remember(avatarUrl) {
+                            ImageRequest.Builder(context)
+                                .data(avatarUrl)
+                                .size(64, 64)
+                                .precision(Precision.INEXACT)
+                                .allowHardware(true)
+                                .crossfade(false)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = req,
+                            contentDescription = accLabel,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = TvIcons.Account,
+                            contentDescription = if (signedIn) accLabel else "Sign In",
+                            tint = if (signedIn) accent else Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    if (expanded) {
+                        Text(
+                            text = if (signedIn) accLabel else "Sign In",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.graphicsLayer { alpha = labelAlpha }
+                        )
                     }
                 }
             }

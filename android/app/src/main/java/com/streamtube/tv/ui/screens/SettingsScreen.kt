@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -53,7 +55,8 @@ import java.io.File
 
 @Composable
 fun SettingsScreen(
-    onSettingsChanged: (SettingsDto) -> Unit
+    onSettingsChanged: (SettingsDto) -> Unit,
+    onAuthChanged: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -92,20 +95,35 @@ fun SettingsScreen(
     LaunchedEffect(deviceCode) {
         val dc = deviceCode ?: return@LaunchedEffect
         var intervalMs = (dc.interval.coerceAtLeast(5)) * 1000L
+        var transientErrors = 0
         while (true) {
             delay(intervalMs)
             val res = NativeBridge.pollTvLogin(dc)
             val poll = res.getOrNull()
             if (res.isFailure) {
-                authMessage = res.exceptionOrNull()?.message ?: "Sign-in failed"
-                deviceCode = null
-                break
+                val msg = res.exceptionOrNull()?.message ?: "Sign-in failed"
+                val fatal = msg.contains("expired", ignoreCase = true) ||
+                    msg.contains("cancelled", ignoreCase = true) ||
+                    msg.contains("denied", ignoreCase = true) ||
+                    msg.contains("failed", ignoreCase = true)
+                transientErrors += 1
+                if (fatal || transientErrors >= 4) {
+                    authMessage = msg
+                    deviceCode = null
+                    break
+                }
+                continue
             }
+            transientErrors = 0
             when (poll?.status) {
                 "done" -> {
                     deviceCode = null
-                    authMessage = "Signed in as ${poll.account?.name ?: "YouTube account"}"
+                    authMessage = "Signed in as ${poll.account?.name ?: "YouTube account"}. Syncing…"
                     NativeBridge.getAuthStatus().onSuccess { authStatus = it }
+                    NativeBridge.syncTvAccount().onSuccess { r ->
+                        authMessage = "Signed in as ${poll.account?.name ?: "YouTube"} • +${r.subscriptionsAdded} subs, +${r.historyAdded} history"
+                    }
+                    onAuthChanged()
                     break
                 }
                 "slow_down" -> intervalMs += 2000L
@@ -200,6 +218,7 @@ fun SettingsScreen(
                                         NativeBridge.syncTvAccount().fold(
                                             onSuccess = { r ->
                                                 authMessage = "Synced +${r.subscriptionsAdded} subs, +${r.historyAdded} history, +${r.searchesAdded} searches"
+                                                onAuthChanged()
                                             },
                                             onFailure = { e -> authMessage = e.message }
                                         )
@@ -212,6 +231,7 @@ fun SettingsScreen(
                                     scope.launch {
                                         NativeBridge.signOutTv()
                                         NativeBridge.getAuthStatus().onSuccess { authStatus = it }
+                                        onAuthChanged()
                                     }
                                 }
                             )
@@ -255,8 +275,8 @@ fun SettingsScreen(
             SettingsCard("Playback & Stream Extraction") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Default Quality", color = StColors.TextSecondary, fontSize = 13.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (q in listOf(360, 480, 720, 1080, 1440, 2160, 4320)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf(360, 480, 720, 1080, 1440, 2160, 4320)) { q ->
                             TvButton(
                                 label = if (q >= 2160) "${q}p 4K+" else "${q}p",
                                 selected = settings.defaultQuality == q,
@@ -265,8 +285,8 @@ fun SettingsScreen(
                         }
                     }
                     Text("Preferred Codec", color = StColors.TextSecondary, fontSize = 13.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for ((k, label) in listOf("av1" to "AV1", "vp9" to "VP9", "h264" to "H.264")) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf("av1" to "AV1", "vp9" to "VP9", "h264" to "H.264")) { (k, label) ->
                             TvButton(
                                 label = label,
                                 selected = settings.codecPref == k,
@@ -275,13 +295,15 @@ fun SettingsScreen(
                         }
                     }
                     Text("Stream Backend", color = StColors.TextSecondary, fontSize = 13.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for ((k, label) in listOf(
-                            "auto" to "Auto (visionOS HLS)",
-                            "android_vr" to "Android VR (Adaptive)",
-                            "visionos" to "visionOS",
-                            "ios" to "iOS"
-                        )) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(
+                            listOf(
+                                "auto" to "Auto (visionOS HLS)",
+                                "android_vr" to "Android VR (Adaptive)",
+                                "visionos" to "visionOS",
+                                "ios" to "iOS"
+                            )
+                        ) { (k, label) ->
                             TvButton(
                                 label = label,
                                 selected = settings.streamBackend == k,
@@ -289,27 +311,35 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TvButton(
-                            label = "Resume Playback: ${onOff(settings.resumePlayback)}",
-                            selected = settings.resumePlayback,
-                            onClick = { save { it.copy(resumePlayback = !it.resumePlayback) } }
-                        )
-                        TvButton(
-                            label = "Autoplay Next: ${onOff(settings.autoplayNext)}",
-                            selected = settings.autoplayNext,
-                            onClick = { save { it.copy(autoplayNext = !it.autoplayNext) } }
-                        )
-                        TvButton(
-                            label = "Background Audio: ${onOff(settings.backgroundPlay)}",
-                            selected = settings.backgroundPlay,
-                            onClick = { save { it.copy(backgroundPlay = !it.backgroundPlay) } }
-                        )
-                        TvButton(
-                            label = "Original Audio: ${onOff(settings.originalAudio)}",
-                            selected = settings.originalAudio,
-                            onClick = { save { it.copy(originalAudio = !it.originalAudio) } }
-                        )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item {
+                            TvButton(
+                                label = "Resume Playback: ${onOff(settings.resumePlayback)}",
+                                selected = settings.resumePlayback,
+                                onClick = { save { it.copy(resumePlayback = !it.resumePlayback) } }
+                            )
+                        }
+                        item {
+                            TvButton(
+                                label = "Autoplay Next: ${onOff(settings.autoplayNext)}",
+                                selected = settings.autoplayNext,
+                                onClick = { save { it.copy(autoplayNext = !it.autoplayNext) } }
+                            )
+                        }
+                        item {
+                            TvButton(
+                                label = "Background Audio: ${onOff(settings.backgroundPlay)}",
+                                selected = settings.backgroundPlay,
+                                onClick = { save { it.copy(backgroundPlay = !it.backgroundPlay) } }
+                            )
+                        }
+                        item {
+                            TvButton(
+                                label = "Original Audio: ${onOff(settings.originalAudio)}",
+                                selected = settings.originalAudio,
+                                onClick = { save { it.copy(originalAudio = !it.originalAudio) } }
+                            )
+                        }
                     }
                 }
             }
@@ -319,38 +349,48 @@ fun SettingsScreen(
         item {
             SettingsCard("SponsorBlock, DeArrow & Return YouTube Dislike") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TvButton(
-                            label = "SponsorBlock: ${onOff(settings.sponsorblock)}",
-                            selected = settings.sponsorblock,
-                            onClick = { save { it.copy(sponsorblock = !it.sponsorblock) } }
-                        )
-                        TvButton(
-                            label = "SB Toast: ${onOff(settings.sbNotify)}",
-                            selected = settings.sbNotify,
-                            onClick = { save { it.copy(sbNotify = !it.sbNotify) } }
-                        )
-                        TvButton(
-                            label = "DeArrow Titles: ${onOff(settings.dearrowTitles)}",
-                            selected = settings.dearrowTitles,
-                            onClick = { save { it.copy(dearrowTitles = !it.dearrowTitles) } }
-                        )
-                        TvButton(
-                            label = "DeArrow Thumbs: ${onOff(settings.dearrowThumbnails)}",
-                            selected = settings.dearrowThumbnails,
-                            onClick = { save { it.copy(dearrowThumbnails = !it.dearrowThumbnails) } }
-                        )
-                        TvButton(
-                            label = "RYD Dislikes: ${onOff(settings.ryd)}",
-                            selected = settings.ryd,
-                            onClick = { save { it.copy(ryd = !it.ryd) } }
-                        )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item {
+                            TvButton(
+                                label = "SponsorBlock: ${onOff(settings.sponsorblock)}",
+                                selected = settings.sponsorblock,
+                                onClick = { save { it.copy(sponsorblock = !it.sponsorblock) } }
+                            )
+                        }
+                        item {
+                            TvButton(
+                                label = "SB Toast: ${onOff(settings.sbNotify)}",
+                                selected = settings.sbNotify,
+                                onClick = { save { it.copy(sbNotify = !it.sbNotify) } }
+                            )
+                        }
+                        item {
+                            TvButton(
+                                label = "DeArrow Titles: ${onOff(settings.dearrowTitles)}",
+                                selected = settings.dearrowTitles,
+                                onClick = { save { it.copy(dearrowTitles = !it.dearrowTitles) } }
+                            )
+                        }
+                        item {
+                            TvButton(
+                                label = "DeArrow Thumbs: ${onOff(settings.dearrowThumbnails)}",
+                                selected = settings.dearrowThumbnails,
+                                onClick = { save { it.copy(dearrowThumbnails = !it.dearrowThumbnails) } }
+                            )
+                        }
+                        item {
+                            TvButton(
+                                label = "RYD Dislikes: ${onOff(settings.ryd)}",
+                                selected = settings.ryd,
+                                onClick = { save { it.copy(ryd = !it.ryd) } }
+                            )
+                        }
                     }
                     Text("SponsorBlock Category Actions (click to cycle skip -> mute -> show -> off)", color = StColors.TextSecondary, fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val cats = listOf("sponsor" to "Sponsor", "selfpromo" to "Self-Promo", "interaction" to "Interaction", "intro" to "Intro", "outro" to "Outro")
                         val cycle = listOf("skip", "mute", "show", "off")
-                        for ((cat, label) in cats) {
+                        items(cats) { (cat, label) ->
                             val cur = settings.sbActions[cat] ?: "show"
                             TvButton(
                                 label = "$label: $cur",
@@ -370,27 +410,35 @@ fun SettingsScreen(
         item {
             SettingsCard("Filters & Network") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TvButton(
-                            label = "Hide Shorts: ${onOff(settings.hideShorts)}",
-                            selected = settings.hideShorts,
-                            onClick = { save { it.copy(hideShorts = !it.hideShorts) } }
-                        )
-                        TvButton(
-                            label = "Hide Live: ${onOff(settings.hideLive)}",
-                            selected = settings.hideLive,
-                            onClick = { save { it.copy(hideLive = !it.hideLive) } }
-                        )
-                        TvButton(
-                            label = "Hide Comments: ${onOff(settings.hideComments)}",
-                            selected = settings.hideComments,
-                            onClick = { save { it.copy(hideComments = !it.hideComments) } }
-                        )
-                        TvButton(
-                            label = "IPv4 Only: ${onOff(settings.ipv4Only)}",
-                            selected = settings.ipv4Only,
-                            onClick = { save { it.copy(ipv4Only = !it.ipv4Only) } }
-                        )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item {
+                            TvButton(
+                                label = "Hide Shorts: ${onOff(settings.hideShorts)}",
+                                selected = settings.hideShorts,
+                                onClick = { save { it.copy(hideShorts = !it.hideShorts) } }
+                            )
+                        }
+                        item {
+                            TvButton(
+                                label = "Hide Live: ${onOff(settings.hideLive)}",
+                                selected = settings.hideLive,
+                                onClick = { save { it.copy(hideLive = !it.hideLive) } }
+                            )
+                        }
+                        item {
+                            TvButton(
+                                label = "Hide Comments: ${onOff(settings.hideComments)}",
+                                selected = settings.hideComments,
+                                onClick = { save { it.copy(hideComments = !it.hideComments) } }
+                            )
+                        }
+                        item {
+                            TvButton(
+                                label = "IPv4 Only: ${onOff(settings.ipv4Only)}",
+                                selected = settings.ipv4Only,
+                                onClick = { save { it.copy(ipv4Only = !it.ipv4Only) } }
+                            )
+                        }
                     }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -426,7 +426,11 @@ fun PlayerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            scope.launch { controller.stopAndSave() }
+            // Pause immediately on main thread and persist watch stop on appScope so composition disposal never cancels it.
+            if (!com.streamtube.tv.player.ExoPlayerHolder.keepBackgroundAudio) {
+                controller.player.pause()
+            }
+            com.streamtube.tv.StreamTubeApp.instance.appScope.launch { controller.stopAndSave() }
             controller.disposeListenerOnly()
         }
     }

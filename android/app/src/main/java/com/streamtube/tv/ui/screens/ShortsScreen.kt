@@ -133,7 +133,10 @@ fun ShortsScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            scope.launch { controller.stopAndSave() }
+            if (!com.streamtube.tv.player.ExoPlayerHolder.keepBackgroundAudio) {
+                controller.player.pause()
+            }
+            com.streamtube.tv.StreamTubeApp.instance.appScope.launch { controller.stopAndSave() }
             controller.disposeListenerOnly()
         }
     }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -56,6 +57,7 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import com.streamtube.tv.core.AuthStatusDto
 import com.streamtube.tv.core.ProgressEntryDto
 import com.streamtube.tv.core.VideoItemDto
 
@@ -151,6 +153,79 @@ fun TvButton(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
         )
+    }
+}
+
+/**
+ * Shared D-Pad focusable Sign In / Account Profile pill for TV screen headers.
+ */
+@Composable
+fun TvAccountButton(
+    authStatus: AuthStatusDto,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val accent = MaterialTheme.colorScheme.primary
+    val signedIn = authStatus.tvSignedIn
+    val accName = authStatus.tvAccount?.name?.takeIf { it.isNotBlank() } ?: "Account"
+    val avatarUrl = authStatus.tvAccount?.avatar?.takeIf { it.isNotBlank() }
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(20.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (signedIn) StColors.Chip else accent.copy(alpha = 0.22f),
+            focusedContainerColor = if (signedIn) StColors.Hover else accent,
+            contentColor = Color.White,
+            focusedContentColor = Color.White
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.5.dp, if (signedIn) StColors.Border else accent.copy(alpha = 0.7f))),
+            focusedBorder = CardFocusBorder
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = CardScale)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+        ) {
+            if (signedIn && avatarUrl != null) {
+                val req = remember(avatarUrl) {
+                    ImageRequest.Builder(context)
+                        .data(avatarUrl)
+                        .size(64, 64)
+                        .precision(Precision.INEXACT)
+                        .allowHardware(true)
+                        .crossfade(false)
+                        .build()
+                }
+                AsyncImage(
+                    model = req,
+                    contentDescription = accName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                )
+            } else {
+                androidx.tv.material3.Icon(
+                    imageVector = TvIcons.Account,
+                    contentDescription = null,
+                    tint = if (signedIn) accent else Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Text(
+                text = if (signedIn) accName else "Sign In",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
