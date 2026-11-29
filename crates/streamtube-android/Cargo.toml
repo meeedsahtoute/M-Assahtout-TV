@@ -1,6 +1,6 @@
 [package]
 name = "streamtube-android"
-version = "1.1.1"
+version = "1.1.2"
 edition = "2024"
 description = "JNI bindings exposing streamtube-core to Android & Android TV"
 license = "MIT"

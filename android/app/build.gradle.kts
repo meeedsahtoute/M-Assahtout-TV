@@ -21,8 +21,8 @@ android {
         // modern APIs (JobScheduler, autofill, picture-in-picture).
         minSdk = 26
         targetSdk = 35
-        versionCode = 111
-        versionName = "1.1.1"
+        versionCode = 112
+        versionName = "1.1.2"
 
         resourceConfigurations += listOf("en", "ar", "fr", "es")
 

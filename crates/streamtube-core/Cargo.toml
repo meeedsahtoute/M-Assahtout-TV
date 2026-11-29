@@ -1,6 +1,6 @@
 [package]
 name = "streamtube-core"
-version = "1.1.1"
+version = "1.1.2"
 edition = "2024"
 description = "Platform-independent Rust core for M. ASSAHTOUT TV (InnerTube, streams, SponsorBlock, DeArrow, RYD, SQLite)"
 license = "MIT"
