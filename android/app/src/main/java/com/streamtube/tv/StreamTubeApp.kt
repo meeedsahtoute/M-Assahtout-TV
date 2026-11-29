@@ -13,6 +13,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
@@ -46,6 +47,8 @@ class StreamTubeApp : Application(), ImageLoaderFactory {
             }
             isCoreInitialized = true
             initReady.complete(res)
+            // Defer LAN server bind slightly past Frame 1 so cold boot hits 0ms contention.
+            delay(1500L)
             companionServer.start()
         }
     }

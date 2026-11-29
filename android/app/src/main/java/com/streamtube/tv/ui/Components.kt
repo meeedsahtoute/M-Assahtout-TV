@@ -1,9 +1,12 @@
 package com.streamtube.tv.ui
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,14 +27,22 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -49,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
@@ -58,16 +70,16 @@ import coil.size.Precision
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import com.streamtube.tv.core.AuthStatusDto
+import com.streamtube.tv.core.NativeBridge
 import com.streamtube.tv.core.ProgressEntryDto
 import com.streamtube.tv.core.VideoItemDto
+import kotlinx.coroutines.delay
 
-private val CardShape = RoundedCornerShape(12.dp)
-private val ThumbShape = RoundedCornerShape(10.dp)
+private val ThumbShape = RoundedCornerShape(12.dp)
+private val ShortsShape = RoundedCornerShape(12.dp)
 private val BadgeShape = RoundedCornerShape(4.dp)
-private val ButtonShape = RoundedCornerShape(8.dp)
-private val CardFocusBorder = Border(BorderStroke(2.dp, Color.White))
-private val CardUnfocusedBorder = Border(BorderStroke(2.dp, Color.Transparent))
-private val CardScale = 1.04f
+private val PillShape = RoundedCornerShape(20.dp)
+private val ZeroBorder = Border(BorderStroke(0.dp, Color.Transparent))
 
 fun formatDurationSecs(secs: Long): String {
     val s = secs.coerceAtLeast(0L)
@@ -85,7 +97,7 @@ fun formatCompactCount(n: Long): String = when {
 }
 
 /**
- * YouTube desktop-style horizontal category / filter chip (#272727 / #F1F1F1 active).
+ * YouTube TV (Cobalt) inverted pill chip: #272727 default -> #F1F1F1 with #0F0F0F text when focused or selected.
  */
 @Composable
 fun TvChip(
@@ -94,33 +106,47 @@ fun TvChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = tween(durationMillis = 100),
+        label = "chip_scale"
+    )
     Surface(
         onClick = onClick,
-        modifier = modifier,
-        shape = ClickableSurfaceDefaults.shape(ButtonShape),
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .onFocusChanged { focused = it.isFocused },
+        shape = ClickableSurfaceDefaults.shape(PillShape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) StColors.ChipActiveBg else StColors.Chip,
-            focusedContainerColor = if (selected) Color.White else StColors.Hover,
-            contentColor = if (selected) StColors.ChipActiveFg else StColors.TextPrimary,
-            focusedContentColor = if (selected) Color.Black else Color.White
+            containerColor = if (selected) StColors.FocusPillBg else StColors.Chip,
+            focusedContainerColor = StColors.FocusPillBg,
+            contentColor = if (selected) StColors.FocusPillFg else StColors.TextPrimary,
+            focusedContentColor = StColors.FocusPillFg
         ),
         border = ClickableSurfaceDefaults.border(
-            border = CardUnfocusedBorder,
-            focusedBorder = CardFocusBorder
+            border = ZeroBorder,
+            focusedBorder = ZeroBorder
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = CardScale)
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {
         Text(
             text = label,
             fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
         )
     }
 }
 
+/**
+ * YouTube TV (Cobalt) action pill button: #272727 resting, inverting cleanly to #F1F1F1 / #0F0F0F on focus.
+ */
 @Composable
 fun TvButton(
     label: String,
@@ -129,30 +155,108 @@ fun TvButton(
     selected: Boolean = false,
     accent: Color = MaterialTheme.colorScheme.primary
 ) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = tween(durationMillis = 100),
+        label = "btn_scale"
+    )
     Surface(
         onClick = onClick,
-        modifier = modifier,
-        shape = ClickableSurfaceDefaults.shape(ButtonShape),
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .onFocusChanged { focused = it.isFocused },
+        shape = ClickableSurfaceDefaults.shape(PillShape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) accent else StColors.Chip,
-            focusedContainerColor = if (selected) accent else StColors.Hover,
-            contentColor = StColors.TextPrimary,
-            focusedContentColor = Color.White
+            containerColor = if (selected) StColors.FocusPillBg else StColors.Chip,
+            focusedContainerColor = StColors.FocusPillBg,
+            contentColor = if (selected) StColors.FocusPillFg else StColors.TextPrimary,
+            focusedContentColor = StColors.FocusPillFg
         ),
         border = ClickableSurfaceDefaults.border(
-            border = CardUnfocusedBorder,
-            focusedBorder = CardFocusBorder
+            border = if (selected) Border(BorderStroke(1.dp, accent.copy(alpha = 0.0f))) else ZeroBorder,
+            focusedBorder = ZeroBorder
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = CardScale)
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {
         Text(
             text = label,
             fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
         )
+    }
+}
+
+/**
+ * Official YouTube TV circular OSD / Shorts action button (44.dp #CC272727 -> solid #F1F1F1 on focus)
+ * with clean label rendered underneath when focused or active.
+ */
+@Composable
+fun TvCircleIconButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    showLabelAlways: Boolean = false,
+    size: Dp = 44.dp
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(durationMillis = 100),
+        label = "circle_btn_scale"
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Surface(
+            onClick = onClick,
+            modifier = modifier
+                .size(size)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .onFocusChanged { focused = it.isFocused },
+            shape = ClickableSurfaceDefaults.shape(CircleShape),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = if (selected) StColors.FocusPillBg else StColors.OsdButtonBg,
+                focusedContainerColor = StColors.FocusPillBg,
+                contentColor = if (selected) StColors.FocusPillFg else StColors.TextPrimary,
+                focusedContentColor = StColors.FocusPillFg
+            ),
+            border = ClickableSurfaceDefaults.border(
+                border = ZeroBorder,
+                focusedBorder = ZeroBorder
+            ),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
+        ) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+        if (focused || selected || showLabelAlways) {
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (focused) Color.White else StColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -166,26 +270,26 @@ fun TvAccountButton(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val accent = MaterialTheme.colorScheme.primary
     val signedIn = authStatus.tvSignedIn
     val accName = authStatus.tvAccount?.name?.takeIf { it.isNotBlank() } ?: "Account"
     val avatarUrl = authStatus.tvAccount?.avatar?.takeIf { it.isNotBlank() }
+    var focused by remember { mutableStateOf(false) }
 
     Surface(
         onClick = onClick,
-        modifier = modifier,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(20.dp)),
+        modifier = modifier.onFocusChanged { focused = it.isFocused },
+        shape = ClickableSurfaceDefaults.shape(PillShape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (signedIn) StColors.Chip else accent.copy(alpha = 0.22f),
-            focusedContainerColor = if (signedIn) StColors.Hover else accent,
-            contentColor = Color.White,
-            focusedContentColor = Color.White
+            containerColor = StColors.Chip,
+            focusedContainerColor = StColors.FocusPillBg,
+            contentColor = StColors.TextPrimary,
+            focusedContentColor = StColors.FocusPillFg
         ),
         border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.5.dp, if (signedIn) StColors.Border else accent.copy(alpha = 0.7f))),
-            focusedBorder = CardFocusBorder
+            border = ZeroBorder,
+            focusedBorder = ZeroBorder
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = CardScale)
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -199,7 +303,7 @@ fun TvAccountButton(
                         .size(64, 64)
                         .precision(Precision.INEXACT)
                         .allowHardware(true)
-                        .crossfade(false)
+                        .crossfade(120)
                         .build()
                 }
                 AsyncImage(
@@ -211,17 +315,16 @@ fun TvAccountButton(
                         .clip(CircleShape)
                 )
             } else {
-                androidx.tv.material3.Icon(
+                Icon(
                     imageVector = TvIcons.Account,
                     contentDescription = null,
-                    tint = if (signedIn) accent else Color.White,
                     modifier = Modifier.size(20.dp)
                 )
             }
             Text(
                 text = if (signedIn) accName else "Sign In",
                 fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -271,7 +374,7 @@ fun TvTextField(
             focusedContainerColor = StColors.SurfaceElevated,
             unfocusedContainerColor = StColors.Surface
         ),
-        shape = ButtonShape,
+        shape = RoundedCornerShape(10.dp),
         modifier = modifier.onPreviewKeyEvent { ev ->
             if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
             when (ev.key) {
@@ -312,18 +415,34 @@ fun TvTextField(
 }
 
 /**
- * Flat, zero-overdraw 16:9 YouTube desktop/TV card with strictly downsampled
- * HARDWARE / RGB_565 bitmap decoding and GPU-only 1.04x focus scale.
+ * Authentic YouTube TV (Cobalt) 16:9 Video Card:
+ * - Crisp 2.5.dp #FFFFFF focus ring wrapping the thumbnail + GPU-only 1.04x graphicsLayer scale
+ * - 400ms speculative stream prefetch when focused on D-Pad
+ * - RGB_565 480x270 downsampled thumbnails + 34.dp circular channel avatar + 2-line title + 1-line meta
  */
 @Composable
 fun VideoCard(
     video: VideoItemDto,
     progress: ProgressEntryDto? = null,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    prefetchOnFocus: Boolean = true
 ) {
     val context = LocalContext.current
-    val accent = MaterialTheme.colorScheme.primary
+    var focused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(focused, video.id, prefetchOnFocus) {
+        if (focused && prefetchOnFocus && video.id.length == 11) {
+            delay(400L)
+            NativeBridge.prefetchVideoAsync(video.id)
+        }
+    }
+
+    val focusScale by animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = tween(durationMillis = 110),
+        label = "video_card_scale"
+    )
     val resumeFraction = remember(progress) {
         if (progress != null && progress.duration > 0.0) {
             (progress.progress / progress.duration).toFloat().coerceIn(0f, 1f)
@@ -335,9 +454,9 @@ fun VideoCard(
             .data(thumbUrl)
             .size(480, 270)
             .precision(Precision.INEXACT)
-            .allowHardware(true)
+            .bitmapConfig(Bitmap.Config.RGB_565)
             .allowRgb565(true)
-            .crossfade(false)
+            .crossfade(120)
             .build()
     }
     val avatarUrl = video.channelAvatar?.takeIf { it.isNotBlank() }
@@ -348,8 +467,7 @@ fun VideoCard(
                 .size(96, 96)
                 .precision(Precision.INEXACT)
                 .allowHardware(true)
-                .allowRgb565(true)
-                .crossfade(false)
+                .crossfade(120)
                 .build()
         }
     }
@@ -363,29 +481,34 @@ fun VideoCard(
 
     Surface(
         onClick = onClick,
-        modifier = modifier,
-        shape = ClickableSurfaceDefaults.shape(CardShape),
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = focusScale
+                scaleY = focusScale
+            }
+            .onFocusChanged { focused = it.isFocused },
+        shape = ClickableSurfaceDefaults.shape(ThumbShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color.Transparent,
-            focusedContainerColor = StColors.Surface,
+            focusedContainerColor = Color.Transparent,
             contentColor = StColors.TextPrimary,
             focusedContentColor = Color.White
         ),
         border = ClickableSurfaceDefaults.border(
-            border = CardUnfocusedBorder,
-            focusedBorder = CardFocusBorder
+            border = ZeroBorder,
+            focusedBorder = ZeroBorder
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = CardScale)
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(5.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
+                    .then(
+                        if (focused) Modifier.border(2.5.dp, StColors.FocusRing, ThumbShape)
+                        else Modifier
+                    )
                     .clip(ThumbShape)
                     .background(StColors.Surface)
             ) {
@@ -400,8 +523,8 @@ fun VideoCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(6.dp)
-                            .background(StColors.LiveRed, BadgeShape)
+                            .padding(8.dp)
+                            .background(StColors.YouTubeRed, BadgeShape)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text("LIVE", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -410,11 +533,16 @@ fun VideoCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(6.dp)
-                            .background(Color(0xCC000000), BadgeShape)
+                            .padding(8.dp)
+                            .background(StColors.BadgeDark, BadgeShape)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
-                        Text(video.durationText, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = video.durationText,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
                 if (resumeFraction > 0.01f) {
@@ -422,14 +550,14 @@ fun VideoCard(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
-                            .height(4.dp)
-                            .background(Color(0x99999999))
+                            .height(3.dp)
+                            .background(Color(0x66FFFFFF))
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(resumeFraction)
-                                .height(4.dp)
-                                .background(accent)
+                                .height(3.dp)
+                                .background(StColors.YouTubeRed)
                         )
                     }
                 }
@@ -449,7 +577,7 @@ fun VideoCard(
                         contentScale = ContentScale.Crop,
                         filterQuality = FilterQuality.Low,
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
                             .background(StColors.SurfaceElevated)
                     )
@@ -458,11 +586,11 @@ fun VideoCard(
                     Text(
                         text = video.title.ifBlank { video.id },
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         lineHeight = 19.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        color = StColors.TextPrimary
+                        color = if (focused) Color.White else StColors.TextPrimary
                     )
                     if (metaText.isNotBlank()) {
                         Spacer(Modifier.height(3.dp))
@@ -480,11 +608,122 @@ fun VideoCard(
     }
 }
 
+/**
+ * Authentic YouTube TV 9:16 vertical Shorts Shelf card with 270x480 RGB_565 image,
+ * crisp 2.5.dp #FFFFFF focus ring, and bottom gradient title + view overlay.
+ */
+@Composable
+fun ShortsCard(
+    video: VideoItemDto,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var focused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(focused, video.id) {
+        if (focused && video.id.length == 11) {
+            delay(400L)
+            NativeBridge.prefetchVideoAsync(video.id)
+        }
+    }
+
+    val focusScale by animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = tween(durationMillis = 110),
+        label = "shorts_card_scale"
+    )
+    val thumbUrl = video.compactThumbnail?.takeIf { it.isNotBlank() } ?: video.thumbnail
+    val thumbReq = remember(thumbUrl) {
+        ImageRequest.Builder(context)
+            .data(thumbUrl)
+            .size(270, 480)
+            .precision(Precision.INEXACT)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .allowRgb565(true)
+            .crossfade(120)
+            .build()
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .width(164.dp)
+            .aspectRatio(9f / 16f)
+            .graphicsLayer {
+                scaleX = focusScale
+                scaleY = focusScale
+            }
+            .onFocusChanged { focused = it.isFocused },
+        shape = ClickableSurfaceDefaults.shape(ShortsShape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            focusedContainerColor = Color.Transparent
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = ZeroBorder,
+            focusedBorder = ZeroBorder
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (focused) Modifier.border(2.5.dp, StColors.FocusRing, ShortsShape)
+                    else Modifier
+                )
+                .clip(ShortsShape)
+                .background(StColors.Surface)
+        ) {
+            AsyncImage(
+                model = thumbReq,
+                contentDescription = video.title,
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.Low,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0xD9000000))
+                        )
+                    )
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = video.title.ifBlank { "YouTube Short" },
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 16.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    video.viewsText?.takeIf { it.isNotBlank() }?.let { views ->
+                        Text(
+                            text = views,
+                            color = StColors.TextSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun LoadingPane(message: String = "Loading…") {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            CircularProgressIndicator(color = StColors.YouTubeRed)
             if (message.isNotEmpty()) {
                 Text(message, color = StColors.TextSecondary, fontSize = 14.sp)
             }

@@ -1034,6 +1034,22 @@ pub extern "system" fn Java_com_streamtube_tv_core_NativeBridge_nativeResolvePla
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_streamtube_tv_core_NativeBridge_nativePrefetchVideo(
+    mut env: JNIEnv,
+    _cls: JClass,
+    video_id: JString,
+) -> jstring {
+    let vid = req_str(&mut env, video_id);
+    jni_json(&mut env, || {
+        let trimmed = vid.trim();
+        if !trimmed.is_empty() {
+            streams::prefetch(trimmed);
+        }
+        Ok(true)
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_streamtube_tv_core_NativeBridge_nativeGetComments(
     mut env: JNIEnv,
     _cls: JClass,

@@ -2,6 +2,7 @@ package com.streamtube.tv.core
 
 import com.streamtube.tv.StreamTubeApp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -36,6 +37,7 @@ object NativeBridge {
         audioLang: String?,
         audioOnly: Boolean
     ): String
+    private external fun nativePrefetchVideo(videoId: String): String
     private external fun nativeGetComments(token: String): String
     private external fun nativeGetRelatedContinue(token: String): String
     private external fun nativeGetLiveChat(token: String): String
@@ -292,4 +294,11 @@ object NativeBridge {
 
     suspend fun downloadApk(url: String, destPath: String, expectedSha256: String?): Result<String> =
         callNative { nativeDownloadApk(url, destPath, expectedSha256) }
+
+    fun prefetchVideoAsync(videoId: String) {
+        if (videoId.isBlank()) return
+        StreamTubeApp.instance.appScope.launch(Dispatchers.IO) {
+            runCatching { nativePrefetchVideo(videoId) }
+        }
+    }
 }

@@ -15,6 +15,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -416,13 +417,19 @@ class ExoPlayerController(context: Context) {
         }
     }
 
+    fun setFastScrub(enabled: Boolean) {
+        player.setSeekParameters(if (enabled) SeekParameters.CLOSEST_SYNC else SeekParameters.DEFAULT)
+    }
+
     fun seekBy(deltaMs: Long) {
         val target = (player.currentPosition + deltaMs).coerceIn(0L, player.duration.coerceAtLeast(0L))
+        player.setSeekParameters(SeekParameters.DEFAULT)
         player.seekTo(target)
     }
 
-    fun seekToMs(ms: Long) {
+    fun seekToMs(ms: Long, fast: Boolean = false) {
         val dur = player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+        player.setSeekParameters(if (fast) SeekParameters.CLOSEST_SYNC else SeekParameters.DEFAULT)
         player.seekTo(ms.coerceIn(0L, dur))
     }
 

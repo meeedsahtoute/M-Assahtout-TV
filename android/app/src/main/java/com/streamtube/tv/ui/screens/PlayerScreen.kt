@@ -11,6 +11,8 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -18,6 +20,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -92,6 +96,7 @@ import com.streamtube.tv.ui.LoadingPane
 import com.streamtube.tv.ui.StColors
 import com.streamtube.tv.ui.TvButton
 import com.streamtube.tv.ui.TvChip
+import com.streamtube.tv.ui.TvCircleIconButton
 import com.streamtube.tv.ui.TvIcons
 import com.streamtube.tv.ui.TvTextField
 import com.streamtube.tv.ui.VideoCard
@@ -251,10 +256,13 @@ fun PlayerScreen(
         val target = (base + deltaMs * mult).coerceIn(0L, dur)
         previewSeekMs = target
         touchHud()
+        if (repeatCount >= 2) {
+            controller.seekToMs(target, fast = true)
+        }
         scrubCommitJob?.cancel()
         scrubCommitJob = scope.launch {
             delay(140)
-            controller.seekToMs(target)
+            controller.seekToMs(target, fast = false)
             previewSeekMs = null
         }
     }
@@ -531,6 +539,7 @@ fun PlayerScreen(
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        drawerTab = DrawerTab.RELATED
                         drawerOpen = true
                         hudVisible = true
                         true
@@ -679,76 +688,94 @@ fun PlayerScreen(
                     }
                 }
 
-                // 5. Player HUD & Quick Controls Drawer
+                // 5. Official YouTube TV (Cobalt) Player OSD & Up-Next / Controls Shelf
                 if ((hudVisible || drawerOpen) && !searchOpen) {
                     val b = bundle
                     val posSecs = pState.positionMs / 1000.0
                     val activeChapter = remember(b?.watch?.chapters, pState.positionMs) {
                         b?.watch?.chapters?.lastOrNull { it.start <= posSecs }
                     }
+                    var scrubFocused by remember { mutableStateOf(false) }
+                    val trackHeight by animateDpAsState(
+                        targetValue = if (scrubFocused) 8.dp else 4.dp,
+                        animationSpec = tween(durationMillis = 120),
+                        label = "scrub_track_h"
+                    )
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.Black.copy(alpha = 0.6f),
-                                        Color.Transparent,
-                                        Color.Black.copy(alpha = if (drawerOpen) 0.94f else 0.85f)
-                                    )
-                                )
-                            )
-                    ) {
-                        // Top Title Bar
-                        Row(
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Top gradient (no boxy header card)
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(150.dp)
                                 .align(Alignment.TopCenter)
-                                .padding(horizontal = 28.dp, vertical = 20.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = currentVideo.title,
-                                    color = Color.White,
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0xD9000000), Color.Transparent)
+                                    )
                                 )
-                                val sub = buildString {
-                                    append(currentVideo.channelName)
-                                    if (channelSpeedSaved || kotlin.math.abs(pState.speed - 1.0f) > 0.01f) {
-                                        val chShort = currentVideo.channelName.take(14)
-                                        append("  •  ${"%.2f".format(pState.speed)}x • $chShort")
-                                    }
-                                    b?.votes?.let { v ->
-                                        append("  •  👍 ${formatCompactCount(v.likes)}  👎 ${formatCompactCount(v.dislikes)}")
-                                    }
-                                    if (pState.qualityLabel.isNotBlank()) {
-                                        append("  •  ${pState.qualityLabel}")
-                                    }
+                        )
+                        // Bottom gradient (smooth Cobalt fade)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (drawerOpen) 420.dp else 240.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            Color(0xD9000000),
+                                            Color(0xF20F0F0F)
+                                        )
+                                    )
+                                )
+                        )
+
+                        // Top-Left Title + Muted Channel & Video Meta
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth(0.8f)
+                                .align(Alignment.TopStart)
+                                .padding(horizontal = 36.dp, vertical = 26.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = currentVideo.title,
+                                color = StColors.TextPrimary,
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val sub = buildString {
+                                append(currentVideo.channelName)
+                                b?.watch?.viewsText?.takeIf { it.isNotBlank() }?.let { append("  •  $it") }
+                                b?.watch?.dateText?.takeIf { it.isNotBlank() }?.let { append("  •  $it") }
+                                if (channelSpeedSaved || kotlin.math.abs(pState.speed - 1.0f) > 0.01f) {
+                                    append("  •  ${"%.2f".format(pState.speed)}x")
                                 }
-                                Text(sub, color = StColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (pState.qualityLabel.isNotBlank()) {
+                                    append("  •  ${pState.qualityLabel}")
+                                }
                             }
-                            if (drawerOpen) {
-                                TvButton(label = "Hide Menu", onClick = { drawerOpen = false })
-                            } else {
-                                TvButton(label = "Menu (Down)", onClick = { drawerOpen = true })
-                            }
+                            Text(
+                                text = sub,
+                                color = StColors.TextSecondary,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
-                        // Bottom Seekbar + Drawer
+                        // Bottom Timeline + Circular Cobalt OSD Actions / Up Next Shelf
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .align(Alignment.BottomCenter)
-                                .padding(horizontal = 28.dp, vertical = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(horizontal = 36.dp, vertical = 22.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // Seekbar with SponsorBlock markers + live scrub preview
                             val durMs = pState.durationMs.coerceAtLeast(1L)
                             val displayPosMs = previewSeekMs ?: pState.positionMs
                             val frac = (displayPosMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
@@ -761,30 +788,67 @@ fun PlayerScreen(
                             ) {
                                 val timeText = when {
                                     currentVideo.isLive -> "LIVE"
-                                    previewSeekMs != null -> "${formatDurationSecs(displayPosMs / 1000)} / ${formatDurationSecs(pState.durationMs / 1000)}  (Seek)"
                                     else -> "${formatDurationSecs(displayPosMs / 1000)} / ${formatDurationSecs(pState.durationMs / 1000)}"
                                 }
-                                Text(
-                                    text = timeText,
-                                    color = if (previewSeekMs != null) accent else Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                activeChapter?.let { ch ->
-                                    Text(
-                                        text = "Chapter: ${ch.title}",
-                                        color = Color.White.copy(alpha = 0.9f),
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (currentVideo.isLive) {
+                                        Box(
+                                            modifier = Modifier
+                                                .background(StColors.YouTubeRed, RoundedCornerShape(4.dp))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text("LIVE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    } else {
+                                        Text(
+                                            text = timeText,
+                                            color = if (previewSeekMs != null || scrubFocused) Color.White else StColors.TextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    activeChapter?.let { ch ->
+                                        Text(
+                                            text = "•  ${ch.title}",
+                                            color = StColors.TextSecondary,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
+                                Text(
+                                    text = if (drawerOpen) "Back to close" else "Down for Up Next",
+                                    color = StColors.TextSecondary,
+                                    fontSize = 12.sp
+                                )
                             }
 
+                            // Focusable Sleek YouTube Red Scrubber Track (4dp normal, 8dp focused + white thumb)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(16.dp)
+                                    .height(20.dp)
+                                    .onFocusChanged { scrubFocused = it.isFocused }
+                                    .onKeyEvent { ev ->
+                                        if (ev.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                                            when (ev.nativeKeyEvent.keyCode) {
+                                                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                                    scrubBy(-(settings.seekStep * 1000.0).toLong(), ev.nativeKeyEvent.repeatCount)
+                                                    true
+                                                }
+                                                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                                    scrubBy((settings.seekStep * 1000.0).toLong(), ev.nativeKeyEvent.repeatCount)
+                                                    true
+                                                }
+                                                else -> false
+                                            }
+                                        } else false
+                                    }
+                                    .focusable()
                                     .pointerInput(durMs) {
                                         detectTapGestures { offset ->
                                             val pct = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
@@ -794,29 +858,28 @@ fun PlayerScreen(
                                     },
                                 contentAlignment = Alignment.CenterStart
                             ) {
-                                Canvas(modifier = Modifier.fillMaxWidth().height(6.dp)) {
+                                Canvas(modifier = Modifier.fillMaxWidth().height(trackHeight)) {
                                     val w = size.width
                                     val h = size.height
                                     drawRoundRect(
-                                        color = Color.White.copy(alpha = 0.25f),
+                                        color = Color(0x40FFFFFF),
                                         size = Size(w, h),
                                         cornerRadius = CornerRadius(h / 2, h / 2)
                                     )
                                     drawRoundRect(
-                                        color = Color.White.copy(alpha = 0.45f),
+                                        color = Color(0x70FFFFFF),
                                         size = Size(w * bufFrac, h),
                                         cornerRadius = CornerRadius(h / 2, h / 2)
                                     )
-                                    // SponsorBlock colored segments + Highlight peak markers on seekbar
                                     val durSec = durMs / 1000.0
                                     if (durSec > 0.0 && settings.showHeatmap) {
                                         for (pt in b?.watch?.heatmap.orEmpty()) {
                                             if (pt.size >= 3) {
                                                 val hx = ((pt[0] / durSec).toFloat().coerceIn(0f, 1f)) * w
                                                 val hw = ((pt[1] / durSec).toFloat().coerceAtLeast(0.004f)) * w
-                                                val barH = (pt[2].toFloat().coerceIn(0.05f, 1f)) * 18.dp.toPx()
+                                                val barH = (pt[2].toFloat().coerceIn(0.05f, 1f)) * 16.dp.toPx()
                                                 drawRect(
-                                                    color = Color.White.copy(alpha = 0.22f),
+                                                    color = Color(0x38FFFFFF),
                                                     topLeft = Offset(hx, -barH - 2f),
                                                     size = Size(hw, barH)
                                                 )
@@ -845,60 +908,92 @@ fun PlayerScreen(
                                             if (ex > sx) {
                                                 drawRect(
                                                     color = markerColor,
-                                                    topLeft = Offset(sx, h - 3.dp.toPx()),
-                                                    size = Size((ex - sx).coerceAtLeast(4f), 3.dp.toPx())
+                                                    topLeft = Offset(sx, 0f),
+                                                    size = Size((ex - sx).coerceAtLeast(4f), h)
                                                 )
                                             }
                                         }
                                     }
                                     drawRoundRect(
-                                        color = accent,
+                                        color = StColors.YouTubeRed,
                                         size = Size(w * frac, h),
                                         cornerRadius = CornerRadius(h / 2, h / 2)
                                     )
                                     drawCircle(
                                         color = Color.White,
-                                        radius = 7.dp.toPx(),
+                                        radius = if (scrubFocused || previewSeekMs != null) 8.dp.toPx() else 5.dp.toPx(),
                                         center = Offset(w * frac, h / 2)
                                     )
                                 }
                             }
 
                             if (!drawerOpen) {
+                                // Official YouTube TV Circular 44.dp Action Row
                                 LazyRow(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    verticalAlignment = Alignment.Top
                                 ) {
-                                    item {
-                                        TvButton(
+                                    item(key = "osd_play", contentType = "osd_btn") {
+                                        TvCircleIconButton(
+                                            icon = if (pState.isPlaying) TvIcons.Pause else TvIcons.Play,
                                             label = if (pState.isPlaying) "Pause" else "Play",
-                                            selected = true,
                                             onClick = { controller.togglePlayPause(); touchHud() },
-                                            modifier = Modifier.focusRequester(quickRowFocus)
+                                            modifier = Modifier.focusRequester(quickRowFocus),
+                                            showLabelAlways = true
                                         )
                                     }
-                                    item { TvButton(label = "-${settings.seekStep.toInt()}s", onClick = { controller.seekBy(-(settings.seekStep * 1000).toLong()); touchHud() }) }
-                                    item { TvButton(label = "+${settings.seekStep.toInt()}s", onClick = { controller.seekBy((settings.seekStep * 1000).toLong()); touchHud() }) }
+                                    currentVideo.channelId?.takeIf { it.isNotBlank() }?.let { cid ->
+                                        item(key = "osd_channel", contentType = "osd_btn") {
+                                            TvCircleIconButton(
+                                                icon = TvIcons.Account,
+                                                label = "Channel",
+                                                onClick = {
+                                                    scope.launch {
+                                                        controller.stopAndSave()
+                                                        onOpenChannel(cid)
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                    item(key = "osd_captions", contentType = "osd_btn") {
+                                        TvCircleIconButton(
+                                            icon = TvIcons.Captions,
+                                            label = if (pState.captionsLang != null) "CC: ${pState.captionsLang}" else "Captions",
+                                            selected = pState.captionsLang != null,
+                                            onClick = { drawerTab = DrawerTab.CONTROLS; drawerOpen = true }
+                                        )
+                                    }
+                                    item(key = "osd_quality", contentType = "osd_btn") {
+                                        TvCircleIconButton(
+                                            icon = TvIcons.Tune,
+                                            label = pState.qualityLabel.ifBlank { "Quality" },
+                                            onClick = { drawerTab = DrawerTab.CONTROLS; drawerOpen = true }
+                                        )
+                                    }
+                                    item(key = "osd_speed", contentType = "osd_btn") {
+                                        TvCircleIconButton(
+                                            icon = TvIcons.Speed,
+                                            label = "${"%.2g".format(pState.speed)}x",
+                                            selected = kotlin.math.abs(pState.speed - 1.0f) > 0.01f,
+                                            onClick = { drawerTab = DrawerTab.CONTROLS; drawerOpen = true }
+                                        )
+                                    }
                                     if (pState.highlights.isNotEmpty()) {
-                                        item {
-                                            TvButton(
-                                                label = if (pState.highlightsMode) "⚡ Highlights (${pState.activeHighlightIndex}/${pState.highlights.size})" else "⚡ Highlights",
+                                        item(key = "osd_highlights", contentType = "osd_btn") {
+                                            TvCircleIconButton(
+                                                icon = TvIcons.Bolt,
+                                                label = if (pState.highlightsMode) "Highlights ON" else "Highlights",
                                                 selected = pState.highlightsMode,
                                                 onClick = { controller.toggleHighlights(); touchHud() }
                                             )
                                         }
                                     }
-                                    item {
-                                        TvButton(
-                                            label = "🔍 Search",
-                                            selected = searchOpen,
-                                            onClick = { openVideoSearch() }
-                                        )
-                                    }
-                                    item {
-                                        TvButton(
-                                            label = "Skip Silence: ${if (pState.skipSilenceEnabled) "ON" else "OFF"}",
+                                    item(key = "osd_skip_silence", contentType = "osd_btn") {
+                                        TvCircleIconButton(
+                                            icon = TvIcons.SkipSilence,
+                                            label = if (pState.skipSilenceEnabled) "Silence ON" else "Skip Silence",
                                             selected = pState.skipSilenceEnabled,
                                             onClick = {
                                                 val next = !pState.skipSilenceEnabled
@@ -911,31 +1006,42 @@ fun PlayerScreen(
                                             }
                                         )
                                     }
-                                    if (channelSpeedSaved || kotlin.math.abs(pState.speed - 1.0f) > 0.01f) {
-                                        item {
-                                            TvButton(
-                                                label = "${"%.2f".format(pState.speed)}x Reset",
-                                                onClick = {
-                                                    controller.setSpeed(1.0f)
-                                                    channelSpeedSaved = false
-                                                    val cid = currentVideo.channelId.orEmpty()
-                                                    if (cid.isNotEmpty()) {
-                                                        scope.launch { NativeBridge.clearChannelSpeed(cid) }
-                                                    }
-                                                    touchHud()
-                                                }
-                                            )
-                                        }
+                                    item(key = "osd_transcript", contentType = "osd_btn") {
+                                        TvCircleIconButton(
+                                            icon = TvIcons.Search,
+                                            label = "Transcript",
+                                            selected = searchOpen,
+                                            onClick = { openVideoSearch() }
+                                        )
                                     }
-                                    item { TvButton(label = "Controls & Info", onClick = { drawerOpen = true }) }
-                                    item { TvButton(label = "Back", onClick = { exitPlayer() }) }
+                                    item(key = "osd_audio_only", contentType = "osd_btn") {
+                                        TvCircleIconButton(
+                                            icon = TvIcons.Headphones,
+                                            label = if (pState.audioOnly) "Audio ON" else "Audio Only",
+                                            selected = pState.audioOnly,
+                                            onClick = { switchFormat(audioOnly = !pState.audioOnly) }
+                                        )
+                                    }
+                                    item(key = "osd_like", contentType = "osd_btn") {
+                                        TvCircleIconButton(
+                                            icon = TvIcons.ThumbUp,
+                                            label = if (rating == 1) "Liked" else "Like",
+                                            selected = rating == 1,
+                                            onClick = {
+                                                val next = if (rating == 1) 0 else 1
+                                                rating = next
+                                                scope.launch { NativeBridge.setVideoRating(currentVideo.id, next) }
+                                                touchHud()
+                                            }
+                                        )
+                                    }
                                 }
                             } else {
-                                // Drawer Tabs
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                // Smooth Bottom Up-Next Shelf & Power Controls Tabs (Zero Opaque Box)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     val tabs = buildList {
-                                        add(DrawerTab.CONTROLS)
                                         add(DrawerTab.RELATED)
+                                        add(DrawerTab.CONTROLS)
                                         if (!b?.watch?.chapters.isNullOrEmpty()) add(DrawerTab.CHAPTERS)
                                         add(DrawerTab.INFO)
                                         if (!settings.hideComments && b?.watch?.commentsToken != null) add(DrawerTab.COMMENTS)
@@ -946,7 +1052,7 @@ fun PlayerScreen(
                                             label = tab.label,
                                             selected = drawerTab == tab,
                                             onClick = { drawerTab = tab },
-                                            modifier = if (tab == DrawerTab.CONTROLS) Modifier.focusRequester(drawerFocus) else Modifier
+                                            modifier = if (tab == DrawerTab.RELATED) Modifier.focusRequester(drawerFocus) else Modifier
                                         )
                                     }
                                 }
@@ -954,9 +1060,8 @@ fun PlayerScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(270.dp)
-                                        .background(StColors.Surface.copy(alpha = 0.94f), RoundedCornerShape(14.dp))
-                                        .padding(14.dp)
+                                        .height(255.dp)
+                                        .padding(top = 6.dp)
                                 ) {
                                     when (drawerTab) {
                                         DrawerTab.CONTROLS -> {
@@ -1189,8 +1294,11 @@ fun PlayerScreen(
                                         DrawerTab.RELATED -> {
                                             val list = b?.watch?.playlist?.items?.takeIf { it.isNotEmpty() }
                                                 ?: b?.watch?.related?.mapNotNull { it.Video }.orEmpty()
-                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                                items(list, key = { it.id }) { vid ->
+                                            LazyRow(
+                                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                                contentPadding = PaddingValues(vertical = 4.dp)
+                                            ) {
+                                                items(list, key = { it.id }, contentType = { "video_card" }) { vid ->
                                                     VideoCard(
                                                         video = vid,
                                                         onClick = {
@@ -1200,7 +1308,7 @@ fun PlayerScreen(
                                                                 currentVideo = vid
                                                             }
                                                         },
-                                                        modifier = Modifier.width(240.dp)
+                                                        modifier = Modifier.width(252.dp)
                                                     )
                                                 }
                                             }

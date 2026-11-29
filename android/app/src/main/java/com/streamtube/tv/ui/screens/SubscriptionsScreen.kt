@@ -1,7 +1,10 @@
 package com.streamtube.tv.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,7 +22,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,8 +36,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -50,17 +54,17 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.streamtube.tv.core.AuthStatusDto
+import com.streamtube.tv.core.FeedCache
 import com.streamtube.tv.core.NativeBridge
-import com.streamtube.tv.core.ProgressEntryDto
 import com.streamtube.tv.core.RawItemDto
 import com.streamtube.tv.core.SubscriptionDto
 import com.streamtube.tv.core.VideoItemDto
-import com.streamtube.tv.ui.ErrorPane
 import com.streamtube.tv.ui.LoadingPane
 import com.streamtube.tv.ui.StColors
 import com.streamtube.tv.ui.TvAccountButton
 import com.streamtube.tv.ui.TvButton
 import com.streamtube.tv.ui.VideoCard
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -76,42 +80,65 @@ fun SubscriptionsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val memFeed = remember { FeedCache.readSubscriptionsFeedMemory() }
+
     var subs by remember { mutableStateOf<List<SubscriptionDto>>(emptyList()) }
-    var items by remember { mutableStateOf<List<RawItemDto>>(emptyList()) }
-    var progress by remember { mutableStateOf<Map<String, ProgressEntryDto>>(emptyMap()) }
-    var loading by remember { mutableStateOf(true) }
+    var items by remember { mutableStateOf(memFeed?.items.orEmpty()) }
+    var progress by remember { mutableStateOf(memFeed?.progress.orEmpty()) }
+    var loading by remember { mutableStateOf(memFeed == null || memFeed.items.isEmpty()) }
     var refreshing by remember { mutableStateOf(false) }
 
-    fun refreshFeed() {
+    fun refreshFeed(silent: Boolean = false) {
         scope.launch {
-            refreshing = true
+            if (!silent) refreshing = true
             NativeBridge.refreshSubscriptionsFeed().onSuccess { res ->
                 items = res.items
                 progress = res.progress
+                FeedCache.writeSubscriptionsFeed(context, res)
             }
-            NativeBridge.getSubscriptions().onSuccess { subs = it }
+            NativeBridge.getSubscriptions().onSuccess { list ->
+                subs = list
+                FeedCache.writeSubscriptionsList(context, list)
+            }
             refreshing = false
         }
     }
 
     LaunchedEffect(Unit) {
-        loading = true
-        subs = NativeBridge.getSubscriptions().getOrDefault(emptyList())
+        val subsDisk = async { FeedCache.readSubscriptionsList(context) }
+        val feedDisk = async { FeedCache.readSubscriptionsFeed(context) }
+        subsDisk.await()?.let { subs = it }
+        feedDisk.await()?.let { cached ->
+            if (cached.items.isNotEmpty()) {
+                items = cached.items
+                progress = cached.progress
+                loading = false
+            }
+        }
+
+        val freshSubs = NativeBridge.getSubscriptions().getOrDefault(subs)
+        subs = freshSubs
+        if (freshSubs.isNotEmpty()) FeedCache.writeSubscriptionsList(context, freshSubs)
+
         val cached = NativeBridge.getCachedSubscriptionsFeed().getOrNull()
         if (cached != null && cached.items.isNotEmpty()) {
             items = cached.items
             progress = cached.progress
             loading = false
-        } else if (subs.isNotEmpty()) {
+            FeedCache.writeSubscriptionsFeed(context, cached)
+            refreshFeed(silent = true)
+        } else if (freshSubs.isNotEmpty()) {
             NativeBridge.refreshSubscriptionsFeed().onSuccess { res ->
                 items = res.items
                 progress = res.progress
+                FeedCache.writeSubscriptionsFeed(context, res)
             }
             loading = false
         } else {
             NativeBridge.getHomeFeed("subscriptions").onSuccess { res ->
                 items = res.items
                 progress = res.progress
+                FeedCache.writeSubscriptionsFeed(context, res)
             }
             loading = false
         }
@@ -119,7 +146,7 @@ fun SubscriptionsScreen(
 
     LaunchedEffect(authRefreshNonce) {
         if (authRefreshNonce > 0) {
-            refreshFeed()
+            refreshFeed(silent = false)
         }
     }
 
@@ -127,11 +154,16 @@ fun SubscriptionsScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 14.dp),
+                .padding(horizontal = 28.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Subscriptions (${subs.size})", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = StColors.TextPrimary)
+            Text(
+                text = "Subscriptions (${subs.size})",
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = StColors.TextPrimary
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 TvAccountButton(
                     authStatus = authStatus,
@@ -141,8 +173,8 @@ fun SubscriptionsScreen(
                         .focusProperties { left = railFocusRequester }
                 )
                 TvButton(
-                    label = if (refreshing) "Refreshing…" else "Refresh All",
-                    onClick = { if (!refreshing) refreshFeed() },
+                    label = if (refreshing) "Syncing…" else "Refresh All",
+                    onClick = { if (!refreshing) refreshFeed(silent = false) },
                     selected = refreshing
                 )
             }
@@ -150,8 +182,8 @@ fun SubscriptionsScreen(
 
         if (subs.isNotEmpty()) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = 28.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 itemsIndexed(
@@ -159,41 +191,52 @@ fun SubscriptionsScreen(
                     key = { _, sub -> sub.channelId },
                     contentType = { _, _ -> "sub_channel" }
                 ) { idx, sub ->
+                    var focused by remember { mutableStateOf(false) }
+                    val scale by animateFloatAsState(
+                        targetValue = if (focused) 1.06f else 1f,
+                        animationSpec = tween(durationMillis = 100),
+                        label = "sub_scale"
+                    )
                     val avatarReq = remember(sub.avatar) {
                         ImageRequest.Builder(context)
                             .data(sub.avatar)
                             .size(96, 96)
                             .precision(Precision.INEXACT)
                             .allowHardware(true)
-                            .allowRgb565(true)
-                            .crossfade(false)
+                            .crossfade(120)
                             .build()
                     }
                     Surface(
                         onClick = { onOpenChannel(sub.channelId) },
-                        modifier = if (idx == 0) {
-                            Modifier
-                                .focusRequester(contentFocusRequester)
-                                .focusProperties { left = railFocusRequester }
-                        } else {
-                            Modifier
-                        },
-                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                        modifier = Modifier
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                            }
+                            .onFocusChanged { focused = it.isFocused }
+                            .then(
+                                if (idx == 0) {
+                                    Modifier
+                                        .focusRequester(contentFocusRequester)
+                                        .focusProperties { left = railFocusRequester }
+                                } else Modifier
+                            ),
+                        shape = ClickableSurfaceDefaults.shape(CircleShape),
                         colors = ClickableSurfaceDefaults.colors(
-                            containerColor = StColors.Surface,
-                            focusedContainerColor = StColors.Hover
+                            containerColor = Color.Transparent,
+                            focusedContainerColor = Color.Transparent
                         ),
                         border = ClickableSurfaceDefaults.border(
-                            border = Border(BorderStroke(2.dp, Color.Transparent)),
-                            focusedBorder = Border(BorderStroke(2.dp, Color.White))
+                            border = Border(BorderStroke(0.dp, Color.Transparent)),
+                            focusedBorder = Border(BorderStroke(0.dp, Color.Transparent))
                         ),
-                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f)
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .width(88.dp)
-                                .padding(10.dp)
+                                .width(78.dp)
+                                .padding(vertical = 4.dp)
                         ) {
                             AsyncImage(
                                 model = avatarReq,
@@ -201,7 +244,11 @@ fun SubscriptionsScreen(
                                 contentScale = ContentScale.Crop,
                                 filterQuality = FilterQuality.Low,
                                 modifier = Modifier
-                                    .size(46.dp)
+                                    .size(52.dp)
+                                    .then(
+                                        if (focused) Modifier.border(2.5.dp, Color.White, CircleShape)
+                                        else Modifier
+                                    )
                                     .clip(CircleShape)
                                     .background(StColors.SurfaceElevated)
                             )
@@ -209,9 +256,10 @@ fun SubscriptionsScreen(
                             Text(
                                 text = sub.name,
                                 fontSize = 11.sp,
+                                fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                color = StColors.TextPrimary
+                                color = if (focused) Color.White else StColors.TextSecondary
                             )
                         }
                     }
@@ -226,13 +274,13 @@ fun SubscriptionsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp),
+                        .padding(28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
                 ) {
                     Text(
                         text = if (authStatus.tvSignedIn) {
-                            "No subscription videos yet. Subscribe to channels or sync your YouTube account."
+                            "No subscription videos yet. Subscribe to channels or refresh."
                         } else {
                             "Sign in with Google to sync your YouTube subscriptions, or subscribe to channels locally."
                         },
@@ -243,23 +291,23 @@ fun SubscriptionsScreen(
                         if (!authStatus.tvSignedIn) {
                             TvButton(label = "Sign In with Google", selected = true, onClick = onOpenAuth)
                         }
-                        TvButton(label = "Refresh", selected = authStatus.tvSignedIn, onClick = { refreshFeed() })
+                        TvButton(label = "Refresh", selected = authStatus.tvSignedIn, onClick = { refreshFeed(false) })
                     }
                 }
             }
             else -> {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 250.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    columns = GridCells.Adaptive(minSize = 270.dp),
+                    contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(24.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     itemsIndexed(
                         items = items,
-                        key = { idx, item -> "subv_${item.Video?.id ?: idx}_$idx" },
+                        key = { idx, item -> "sub_${item.Video?.id ?: idx}_$idx" },
                         contentType = { _, _ -> "video_card" }
-                    ) { _, item ->
+                    ) { _, item: RawItemDto ->
                         item.Video?.let { v ->
                             VideoCard(
                                 video = v,

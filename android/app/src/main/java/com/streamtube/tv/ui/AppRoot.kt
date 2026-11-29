@@ -3,6 +3,7 @@ package com.streamtube.tv.ui
 import android.app.Activity
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -40,6 +41,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -83,10 +85,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class RailDestination(val label: String, val icon: ImageVector) {
-    HOME("Home", TvIcons.Home),
-    SUBSCRIPTIONS("Subscriptions", TvIcons.Subscriptions),
     SEARCH("Search", TvIcons.Search),
+    HOME("Home", TvIcons.Home),
     SHORTS("Shorts", TvIcons.Shorts),
+    SUBSCRIPTIONS("Subscriptions", TvIcons.Subscriptions),
     LIBRARY("Library", TvIcons.Library),
     SETTINGS("Settings", TvIcons.Settings)
 }
@@ -98,11 +100,10 @@ sealed class Route {
     data class Playlist(val playlistId: String) : Route()
 }
 
-private val RailCollapsedWidth = 72.dp
-private val RailExpandedWidth = 216.dp
-private val RailItemShape = RoundedCornerShape(10.dp)
-private val RailFocusBorder = Border(BorderStroke(2.dp, Color.White))
-private val RailIdleBorder = Border(BorderStroke(2.dp, Color.Transparent))
+private val RailCollapsedWidth = 64.dp
+private val RailExpandedWidth = 236.dp
+private val RailItemShape = RoundedCornerShape(24.dp)
+private val RailZeroBorder = Border(BorderStroke(0.dp, Color.Transparent))
 private const val PREFS_NAME = "streamtube_tv_prefs"
 private const val KEY_AUTH_ONBOARDING_SEEN = "onboarding_auth_seen"
 
@@ -470,144 +471,90 @@ private fun CollapsibleNavigationRail(
 ) {
     val context = LocalContext.current
     val headerLogo = remember { ImageBitmap.imageResource(context.resources, R.drawable.ic_header_logo) }
-    val accent = MaterialTheme.colorScheme.primary
+    val railWidth by animateDpAsState(
+        targetValue = if (expanded) RailExpandedWidth else RailCollapsedWidth,
+        animationSpec = tween(durationMillis = 150),
+        label = "rail_width"
+    )
     val labelAlpha by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = tween(durationMillis = 130),
         label = "rail_label_alpha"
     )
+    val middleEntries = remember {
+        listOf(
+            RailDestination.SEARCH,
+            RailDestination.HOME,
+            RailDestination.SHORTS,
+            RailDestination.SUBSCRIPTIONS,
+            RailDestination.LIBRARY
+        )
+    }
 
-    Row(
+    Box(
         modifier = modifier
-            .fillMaxHeight()
-            .width(if (expanded) RailExpandedWidth else RailCollapsedWidth)
-            .background(if (expanded) Color(0xF50F0F0F) else StColors.Background)
-            .onFocusChanged { state ->
-                onExpandedChange(state.hasFocus)
-            }
+            .then(if (expanded) Modifier.fillMaxSize() else Modifier.width(railWidth).fillMaxHeight())
     ) {
+        if (expanded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            0.0f to Color(0xF50F0F0F),
+                            0.28f to Color(0xE00F0F0F),
+                            0.65f to Color(0x880F0F0F),
+                            1.0f to Color.Transparent
+                        )
+                    )
+            )
+        }
+
         Column(
             modifier = Modifier
-                .weight(1f)
+                .width(railWidth)
                 .fillMaxHeight()
-                .padding(horizontal = 10.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .background(if (expanded) Color.Transparent else StColors.Background)
+                .padding(horizontal = 8.dp, vertical = 20.dp)
+                .onFocusChanged { state ->
+                    onExpandedChange(state.hasFocus)
+                },
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-                Image(
-                    bitmap = headerLogo,
-                    contentDescription = "M. ASSAHTOUT TV",
-                    contentScale = ContentScale.Fit,
-                    filterQuality = FilterQuality.Low,
-                    modifier = Modifier.size(34.dp)
-                )
-                if (expanded) {
-                    Text(
-                        text = "M. ASSAHTOUT TV",
-                        fontSize = 13.sp,
-                        lineHeight = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = StColors.TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.graphicsLayer { alpha = labelAlpha }
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            val entries = RailDestination.entries
-            entries.forEachIndexed { index, dest ->
-                val isSelected = selected == dest
-                val req = railFocusRequesters.getValue(dest)
-                Surface(
-                    onClick = { onSelect(dest) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(req)
-                        .focusProperties {
-                            right = contentFocusRequester
-                            if (index == 0) up = req
-                            if (index == entries.lastIndex) down = railAccountFocus
-                        },
-                    shape = ClickableSurfaceDefaults.shape(RailItemShape),
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = if (isSelected) StColors.Chip else Color.Transparent,
-                        focusedContainerColor = StColors.Hover,
-                        contentColor = if (isSelected) StColors.TextPrimary else StColors.TextSecondary,
-                        focusedContentColor = Color.White
-                    ),
-                    border = ClickableSurfaceDefaults.border(
-                        border = RailIdleBorder,
-                        focusedBorder = RailFocusBorder
-                    ),
-                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Icon(
-                            imageVector = dest.icon,
-                            contentDescription = dest.label,
-                            tint = if (isSelected) accent else StColors.TextSecondary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        if (expanded) {
-                            Text(
-                                text = dest.label,
-                                fontSize = 14.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.graphicsLayer { alpha = labelAlpha }
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            // Dedicated Google Account / Sign-In entry at bottom of Navigation Rail
+            // Top: Account Avatar (YouTube TV Cobalt top-left profile slot)
             val signedIn = authStatus.tvSignedIn
-            val accLabel = authStatus.tvAccount?.name?.takeIf { it.isNotBlank() } ?: "Account"
+            val accLabel = authStatus.tvAccount?.name?.takeIf { it.isNotBlank() } ?: "Sign in"
             val avatarUrl = authStatus.tvAccount?.avatar?.takeIf { it.isNotBlank() }
+            var accFocused by remember { mutableStateOf(false) }
+
             Surface(
                 onClick = onOpenAuth,
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(railAccountFocus)
+                    .onFocusChanged { accFocused = it.isFocused }
                     .focusProperties {
                         right = contentFocusRequester
-                        up = railFocusRequesters.getValue(entries.last())
-                        down = railAccountFocus
+                        up = railAccountFocus
+                        down = railFocusRequesters.getValue(middleEntries.first())
                     },
                 shape = ClickableSurfaceDefaults.shape(RailItemShape),
                 colors = ClickableSurfaceDefaults.colors(
-                    containerColor = if (signedIn) StColors.Chip else accent.copy(alpha = 0.2f),
-                    focusedContainerColor = if (signedIn) StColors.Hover else accent,
-                    contentColor = Color.White,
-                    focusedContentColor = Color.White
+                    containerColor = Color.Transparent,
+                    focusedContainerColor = StColors.FocusPillBg,
+                    contentColor = StColors.TextPrimary,
+                    focusedContentColor = StColors.FocusPillFg
                 ),
                 border = ClickableSurfaceDefaults.border(
-                    border = Border(BorderStroke(1.5.dp, if (signedIn) Color.Transparent else accent.copy(alpha = 0.6f))),
-                    focusedBorder = RailFocusBorder
+                    border = RailZeroBorder,
+                    focusedBorder = RailZeroBorder
                 ),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (signedIn && avatarUrl != null) {
                         val req = remember(avatarUrl) {
@@ -616,7 +563,7 @@ private fun CollapsibleNavigationRail(
                                 .size(64, 64)
                                 .precision(Precision.INEXACT)
                                 .allowHardware(true)
-                                .crossfade(false)
+                                .crossfade(120)
                                 .build()
                         }
                         AsyncImage(
@@ -630,16 +577,16 @@ private fun CollapsibleNavigationRail(
                     } else {
                         Icon(
                             imageVector = TvIcons.Account,
-                            contentDescription = if (signedIn) accLabel else "Sign In",
-                            tint = if (signedIn) accent else Color.White,
+                            contentDescription = accLabel,
+                            tint = if (accFocused) StColors.FocusPillFg else StColors.TextPrimary,
                             modifier = Modifier.size(24.dp)
                         )
                     }
                     if (expanded) {
                         Text(
-                            text = if (signedIn) accLabel else "Sign In",
+                            text = accLabel,
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = if (accFocused) FontWeight.Bold else FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.graphicsLayer { alpha = labelAlpha }
@@ -647,13 +594,183 @@ private fun CollapsibleNavigationRail(
                     }
                 }
             }
-        }
 
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .fillMaxHeight()
-                .background(if (expanded) StColors.Border else Color(0xFF1A1A1A))
-        )
+            // Centered Primary Navigation Destinations (Search, Home, Shorts, Subscriptions, Library)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+            ) {
+                middleEntries.forEachIndexed { index, dest ->
+                    val isSelected = selected == dest
+                    val req = railFocusRequesters.getValue(dest)
+                    var itemFocused by remember { mutableStateOf(false) }
+
+                    Surface(
+                        onClick = { onSelect(dest) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(req)
+                            .onFocusChanged { itemFocused = it.isFocused }
+                            .focusProperties {
+                                right = contentFocusRequester
+                                up = if (index == 0) railAccountFocus else railFocusRequesters.getValue(middleEntries[index - 1])
+                                down = if (index == middleEntries.lastIndex) {
+                                    railFocusRequesters.getValue(RailDestination.SETTINGS)
+                                } else {
+                                    railFocusRequesters.getValue(middleEntries[index + 1])
+                                }
+                            },
+                        shape = ClickableSurfaceDefaults.shape(RailItemShape),
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = Color.Transparent,
+                            focusedContainerColor = StColors.FocusPillBg,
+                            contentColor = if (isSelected) Color.White else StColors.TextSecondary,
+                            focusedContentColor = StColors.FocusPillFg
+                        ),
+                        border = ClickableSurfaceDefaults.border(
+                            border = RailZeroBorder,
+                            focusedBorder = RailZeroBorder
+                        ),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(18.dp)
+                                    .background(
+                                        color = when {
+                                            itemFocused -> Color.Transparent
+                                            isSelected -> StColors.YouTubeRed
+                                            else -> Color.Transparent
+                                        },
+                                        shape = RoundedCornerShape(2.dp)
+                                    )
+                            )
+                            Icon(
+                                imageVector = dest.icon,
+                                contentDescription = dest.label,
+                                tint = when {
+                                    itemFocused -> StColors.FocusPillFg
+                                    isSelected -> Color.White
+                                    else -> StColors.TextSecondary
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
+                            if (expanded) {
+                                Text(
+                                    text = dest.label,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (itemFocused || isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.graphicsLayer { alpha = labelAlpha }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom: Brand mark + Settings pinned to bottom
+            val settingsSelected = selected == RailDestination.SETTINGS
+            val settingsReq = railFocusRequesters.getValue(RailDestination.SETTINGS)
+            var settingsFocused by remember { mutableStateOf(false) }
+
+            Surface(
+                onClick = { onSelect(RailDestination.SETTINGS) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(settingsReq)
+                    .onFocusChanged { settingsFocused = it.isFocused }
+                    .focusProperties {
+                        right = contentFocusRequester
+                        up = railFocusRequesters.getValue(middleEntries.last())
+                        down = settingsReq
+                    },
+                shape = ClickableSurfaceDefaults.shape(RailItemShape),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = Color.Transparent,
+                    focusedContainerColor = StColors.FocusPillBg,
+                    contentColor = if (settingsSelected) Color.White else StColors.TextSecondary,
+                    focusedContentColor = StColors.FocusPillFg
+                ),
+                border = ClickableSurfaceDefaults.border(
+                    border = RailZeroBorder,
+                    focusedBorder = RailZeroBorder
+                ),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(18.dp)
+                            .background(
+                                color = if (!settingsFocused && settingsSelected) StColors.YouTubeRed else Color.Transparent,
+                                shape = RoundedCornerShape(2.dp)
+                            )
+                    )
+                    Icon(
+                        imageVector = RailDestination.SETTINGS.icon,
+                        contentDescription = RailDestination.SETTINGS.label,
+                        tint = when {
+                            settingsFocused -> StColors.FocusPillFg
+                            settingsSelected -> Color.White
+                            else -> StColors.TextSecondary
+                        },
+                        modifier = Modifier.size(22.dp)
+                    )
+                    if (expanded) {
+                        Text(
+                            text = RailDestination.SETTINGS.label,
+                            fontSize = 14.sp,
+                            fontWeight = if (settingsFocused || settingsSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.graphicsLayer { alpha = labelAlpha }
+                        )
+                    }
+                }
+            }
+
+            if (expanded) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .graphicsLayer { alpha = labelAlpha * 0.75f }
+                ) {
+                    Image(
+                        bitmap = headerLogo,
+                        contentDescription = "M. ASSAHTOUT TV",
+                        contentScale = ContentScale.Fit,
+                        filterQuality = FilterQuality.Low,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "M. ASSAHTOUT TV",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = StColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }

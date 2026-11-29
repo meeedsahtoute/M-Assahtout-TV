@@ -64,13 +64,13 @@ object ExoPlayerHolder {
             val lowRam = am?.isLowRamDevice == true || Runtime.getRuntime().maxMemory() <= 268_435_456L
             val targetBufferBytes = if (lowRam) 10 * 1024 * 1024 else 18 * 1024 * 1024
 
-            // Sub-400ms startup latency & tight memory cap for 1GB-2GB Android TV boxes
+            // Instant-start streaming & low-rebuffer envelope for Android TV
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ 4_000,
-                    /* maxBufferMs = */ 15_000,
-                    /* bufferForPlaybackMs = */ 300,
-                    /* bufferForPlaybackAfterRebufferMs = */ 600
+                    /* minBufferMs = */ 15_000,
+                    /* maxBufferMs = */ 45_000,
+                    /* bufferForPlaybackMs = */ 500,
+                    /* bufferForPlaybackAfterRebufferMs = */ 1_500
                 )
                 .setTargetBufferBytes(targetBufferBytes)
                 .setPrioritizeTimeOverSizeThresholds(false)

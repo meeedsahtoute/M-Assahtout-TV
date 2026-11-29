@@ -5,17 +5,21 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -23,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,13 +42,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
@@ -61,6 +65,7 @@ import com.streamtube.tv.ui.LoadingPane
 import com.streamtube.tv.ui.StColors
 import com.streamtube.tv.ui.TvButton
 import com.streamtube.tv.ui.TvChip
+import com.streamtube.tv.ui.TvCircleIconButton
 import com.streamtube.tv.ui.TvIcons
 import com.streamtube.tv.ui.TvTextField
 import com.streamtube.tv.ui.VideoCard
@@ -68,6 +73,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+
+private val KEY_ROWS: List<List<String>> = listOf(
+    listOf("a", "b", "c", "d", "e", "f"),
+    listOf("g", "h", "i", "j", "k", "l"),
+    listOf("m", "n", "o", "p", "q", "r"),
+    listOf("s", "t", "u", "v", "w", "x"),
+    listOf("y", "z", "1", "2", "3", "4"),
+    listOf("5", "6", "7", "8", "9", "0")
+)
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -159,7 +173,7 @@ fun SearchScreen(
     }
 
     LaunchedEffect(query) {
-        delay(180)
+        delay(160)
         NativeBridge.searchSuggestions(query).onSuccess { suggestions = it }
     }
 
@@ -179,240 +193,369 @@ fun SearchScreen(
             }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(top = 14.dp)) {
-        Row(
+    // Authentic YouTube TV (Cobalt) 3-Column Split Search Screen
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        // Left Column: 6-column A-Z / 0-9 D-Pad Keyboard + Mic + Space/Backspace/Clear
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .width(296.dp)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            TvTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = "Search YouTube videos, channels, playlists…",
-                imeAction = ImeAction.Search,
-                onSubmit = { runSearch(query) },
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(contentFocusRequester)
-                    .focusProperties { left = railFocusRequester }
-            )
-            Surface(
-                onClick = { launchVoiceSearch() },
-                shape = ClickableSurfaceDefaults.shape(androidx.compose.foundation.shape.CircleShape),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = StColors.Chip,
-                    focusedContainerColor = StColors.Hover,
-                    contentColor = StColors.TextPrimary,
-                    focusedContentColor = androidx.compose.ui.graphics.Color.White
-                ),
-                border = ClickableSurfaceDefaults.border(
-                    border = Border(androidx.compose.foundation.BorderStroke(2.dp, androidx.compose.ui.graphics.Color.Transparent)),
-                    focusedBorder = Border(androidx.compose.foundation.BorderStroke(2.dp, androidx.compose.ui.graphics.Color.White))
-                ),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
-                    modifier = Modifier.size(44.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = TvIcons.Mic,
-                        contentDescription = "Voice Search",
-                        modifier = Modifier.size(20.dp)
-                    )
+                TvCircleIconButton(
+                    icon = TvIcons.Mic,
+                    label = "Voice",
+                    onClick = { launchVoiceSearch() },
+                    modifier = Modifier.focusProperties { left = railFocusRequester }
+                )
+                TvTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = "Search…",
+                    imeAction = ImeAction.Search,
+                    onSubmit = { runSearch(query) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            voiceStatus?.let { msg ->
+                Text(msg, color = StColors.Warning, fontSize = 11.sp)
+            }
+
+            // 6x6 Cobalt Character Pad
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                KEY_ROWS.forEachIndexed { rIdx, rowKeys ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowKeys.forEachIndexed { cIdx, ch ->
+                            val isOriginKey = rIdx == 0 && cIdx == 0
+                            SearchKeyTile(
+                                label = ch,
+                                onClick = { query += ch },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .then(
+                                        if (isOriginKey) {
+                                            Modifier
+                                                .focusRequester(contentFocusRequester)
+                                                .focusProperties { left = railFocusRequester }
+                                        } else if (cIdx == 0) {
+                                            Modifier.focusProperties { left = railFocusRequester }
+                                        } else Modifier
+                                    )
+                            )
+                        }
+                    }
                 }
             }
-            TvButton(label = "Search", selected = true, onClick = { runSearch(query) })
-            if (query.isNotEmpty()) {
-                TvButton(label = "Clear", onClick = { query = "" })
-            }
-        }
 
-        voiceStatus?.let { msg ->
-            Text(
-                text = msg,
-                color = StColors.Warning,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+            // Space / Backspace / Clear row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SearchKeyTile(
+                    label = "Space",
+                    onClick = { if (query.isNotEmpty() && !query.endsWith(" ")) query += " " },
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .height(40.dp)
+                        .focusProperties { left = railFocusRequester }
+                )
+                Surface(
+                    onClick = { if (query.isNotEmpty()) query = query.dropLast(1) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp),
+                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+                    colors = ClickableSurfaceDefaults.colors(
+                        containerColor = StColors.Chip,
+                        focusedContainerColor = StColors.FocusPillBg,
+                        contentColor = StColors.TextPrimary,
+                        focusedContentColor = StColors.FocusPillFg
+                    ),
+                    border = ClickableSurfaceDefaults.border(
+                        border = Border(androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)),
+                        focusedBorder = Border(androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent))
+                    ),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(imageVector = TvIcons.Backspace, contentDescription = "Backspace", modifier = Modifier.size(18.dp))
+                    }
+                }
+                SearchKeyTile(
+                    label = "Clear",
+                    onClick = { query = "" },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                )
+            }
+
+            TvButton(
+                label = "Search",
+                selected = query.isNotBlank(),
+                onClick = { runSearch(query) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusProperties { left = railFocusRequester }
             )
         }
 
-        if (suggestions.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Center Column: Live Suggestions List
+        Column(
+            modifier = Modifier
+                .width(220.dp)
+                .fillMaxHeight()
+                .background(Color(0xFF141414), RoundedCornerShape(14.dp))
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = if (query.isBlank()) "Recent & Trending" else "Suggestions",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = StColors.TextSecondary,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxSize()
             ) {
                 itemsIndexed(
                     items = suggestions,
-                    key = { idx, sugg -> "sug_${idx}_$sugg" },
-                    contentType = { _, _ -> "suggestion" }
-                ) { idx, sugg ->
-                    TvChip(
-                        label = sugg,
-                        selected = false,
+                    key = { idx, s -> "sug_${idx}_$s" },
+                    contentType = { _, _ -> "suggestion_row" }
+                ) { _, sugg ->
+                    Surface(
                         onClick = {
                             query = sugg
                             runSearch(sugg)
                         },
-                        modifier = if (idx == 0) Modifier.focusProperties { left = railFocusRequester } else Modifier
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .focusProperties { up = contentFocusRequester }
-                .onPreviewKeyEvent { ev ->
-                    ev.type == KeyEventType.KeyDown &&
-                        ev.key == Key.DirectionDown &&
-                        results.isEmpty() &&
-                        !loading &&
-                        error == null
-                }
-        ) {
-            val sortOptions = listOf(0 to "Relevance", 2 to "Upload Date", 3 to "View Count", 1 to "Rating")
-            itemsIndexed(sortOptions, key = { _, it -> "sort_${it.first}" }, contentType = { _, _ -> "filter_chip" }) { idx, (code, label) ->
-                TvChip(
-                    label = "Sort: $label",
-                    selected = filter.sort == code,
-                    onClick = {
-                        filter = filter.copy(sort = code)
-                        if (query.isNotBlank()) runSearch(query, filter)
-                    },
-                    modifier = if (idx == 0) Modifier.focusProperties { left = railFocusRequester } else Modifier
-                )
-            }
-            val kindOptions = listOf(0 to "All", 1 to "Videos", 2 to "Channels", 3 to "Playlists")
-            itemsIndexed(kindOptions, key = { _, it -> "kind_${it.first}" }, contentType = { _, _ -> "filter_chip" }) { _, (code, label) ->
-                TvChip(
-                    label = label,
-                    selected = filter.kind == code,
-                    onClick = {
-                        filter = filter.copy(kind = code)
-                        if (query.isNotBlank()) runSearch(query, filter)
-                    }
-                )
-            }
-            item(key = "filter_4k", contentType = "filter_chip") {
-                TvChip(
-                    label = "4K",
-                    selected = filter.fourK,
-                    onClick = {
-                        filter = filter.copy(fourK = !filter.fourK)
-                        if (query.isNotBlank()) runSearch(query, filter)
-                    }
-                )
-            }
-            item(key = "filter_live", contentType = "filter_chip") {
-                TvChip(
-                    label = "Live",
-                    selected = filter.live,
-                    onClick = {
-                        filter = filter.copy(live = !filter.live)
-                        if (query.isNotBlank()) runSearch(query, filter)
-                    }
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        when {
-            loading -> LoadingPane("Searching…")
-            error != null -> ErrorPane(error!!, onRetry = { runSearch(query) })
-            !searchedOnce -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        "Type a query, press Voice Search, or pick a recent suggestion above",
-                        color = StColors.TextSecondary,
-                        fontSize = 15.sp
-                    )
-                }
-            }
-            results.isEmpty() -> ErrorPane("No results for \"$query\"")
-            else -> {
-                LazyVerticalGrid(
-                    state = gridState,
-                    columns = GridCells.Adaptive(minSize = 250.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    itemsIndexed(
-                        items = results,
-                        key = { idx, item ->
-                            when {
-                                item.Video != null -> "sv_${item.Video.id}_$idx"
-                                item.Channel != null -> "sc_${item.Channel.id}_$idx"
-                                item.Playlist != null -> "sp_${item.Playlist.id}_$idx"
-                                else -> "sr_$idx"
-                            }
-                        },
-                        contentType = { _, item ->
-                            when {
-                                item.Video != null -> "video_card"
-                                item.Channel != null -> "channel_card"
-                                else -> "playlist_card"
-                            }
-                        }
-                    ) { _, item ->
-                        when {
-                            item.Video != null -> VideoCard(
-                                video = item.Video,
-                                progress = progress[item.Video.id],
-                                onClick = { onPlayVideo(item.Video) }
-                            )
-                            item.Channel != null -> VideoCard(
-                                video = VideoItemDto(
-                                    id = item.Channel.id,
-                                    title = item.Channel.name,
-                                    channelName = listOfNotNull(item.Channel.handle, item.Channel.subscribersText).joinToString(" • "),
-                                    thumbnail = item.Channel.avatar.orEmpty()
-                                ),
-                                onClick = { onOpenChannel(item.Channel.id) }
-                            )
-                            item.Playlist != null -> VideoCard(
-                                video = VideoItemDto(
-                                    id = item.Playlist.firstVideoId ?: item.Playlist.id,
-                                    title = "[Playlist] ${item.Playlist.title}",
-                                    channelName = item.Playlist.channelName.orEmpty(),
-                                    thumbnail = item.Playlist.thumbnail.orEmpty(),
-                                    durationText = item.Playlist.videoCountText
-                                ),
-                                onClick = { onOpenPlaylist(item.Playlist.id) }
-                            )
-                        }
-                    }
-                    if (continuation != null) {
-                        item(
-                            key = "search_load_more",
-                            contentType = "footer",
-                            span = { GridItemSpan(maxLineSpan) }
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = Color.Transparent,
+                            focusedContainerColor = StColors.FocusPillBg,
+                            contentColor = StColors.TextPrimary,
+                            focusedContentColor = StColors.FocusPillFg
+                        ),
+                        border = ClickableSurfaceDefaults.border(
+                            border = Border(androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)),
+                            focusedBorder = Border(androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent))
+                        ),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                TvButton(
-                                    label = if (loadingMore) "Loading…" else "Load More",
-                                    selected = true,
-                                    onClick = { if (!loadingMore) continuation?.let { runSearch(query, filter, it) } }
+                            Icon(imageVector = TvIcons.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = sugg,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right Column: Filter Chips + 16:9 Results Grid
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val kindOptions = listOf(0 to "All", 1 to "Videos", 2 to "Channels", 3 to "Playlists")
+                itemsIndexed(kindOptions, key = { _, it -> "kind_${it.first}" }, contentType = { _, _ -> "filter_chip" }) { _, (code, label) ->
+                    TvChip(
+                        label = label,
+                        selected = filter.kind == code,
+                        onClick = {
+                            filter = filter.copy(kind = code)
+                            if (query.isNotBlank()) runSearch(query, filter)
+                        }
+                    )
+                }
+                val sortOptions = listOf(0 to "Relevance", 2 to "Upload Date", 3 to "View Count")
+                itemsIndexed(sortOptions, key = { _, it -> "sort_${it.first}" }, contentType = { _, _ -> "filter_chip" }) { _, (code, label) ->
+                    TvChip(
+                        label = label,
+                        selected = filter.sort == code,
+                        onClick = {
+                            filter = filter.copy(sort = code)
+                            if (query.isNotBlank()) runSearch(query, filter)
+                        }
+                    )
+                }
+                item(key = "filter_4k", contentType = "filter_chip") {
+                    TvChip(
+                        label = "4K",
+                        selected = filter.fourK,
+                        onClick = {
+                            filter = filter.copy(fourK = !filter.fourK)
+                            if (query.isNotBlank()) runSearch(query, filter)
+                        }
+                    )
+                }
+                item(key = "filter_live", contentType = "filter_chip") {
+                    TvChip(
+                        label = "Live",
+                        selected = filter.live,
+                        onClick = {
+                            filter = filter.copy(live = !filter.live)
+                            if (query.isNotBlank()) runSearch(query, filter)
+                        }
+                    )
+                }
+            }
+
+            when {
+                loading -> LoadingPane("Searching…")
+                error != null -> ErrorPane(error!!, onRetry = { runSearch(query) })
+                !searchedOnce -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Use the D-Pad keyboard, Voice Mic, or pick a suggestion to search",
+                            color = StColors.TextSecondary,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+                results.isEmpty() -> ErrorPane("No results for \"$query\"")
+                else -> {
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Adaptive(minSize = 240.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        itemsIndexed(
+                            items = results,
+                            key = { idx, item ->
+                                when {
+                                    item.Video != null -> "sv_${item.Video.id}_$idx"
+                                    item.Channel != null -> "sc_${item.Channel.id}_$idx"
+                                    item.Playlist != null -> "sp_${item.Playlist.id}_$idx"
+                                    else -> "sr_$idx"
+                                }
+                            },
+                            contentType = { _, item ->
+                                when {
+                                    item.Video != null -> "video_card"
+                                    item.Channel != null -> "channel_card"
+                                    else -> "playlist_card"
+                                }
+                            }
+                        ) { _, item ->
+                            when {
+                                item.Video != null -> VideoCard(
+                                    video = item.Video,
+                                    progress = progress[item.Video.id],
+                                    onClick = { onPlayVideo(item.Video) }
+                                )
+                                item.Channel != null -> VideoCard(
+                                    video = VideoItemDto(
+                                        id = item.Channel.id,
+                                        title = item.Channel.name,
+                                        channelName = listOfNotNull(item.Channel.handle, item.Channel.subscribersText).joinToString(" • "),
+                                        thumbnail = item.Channel.avatar.orEmpty()
+                                    ),
+                                    onClick = { onOpenChannel(item.Channel.id) },
+                                    prefetchOnFocus = false
+                                )
+                                item.Playlist != null -> VideoCard(
+                                    video = VideoItemDto(
+                                        id = item.Playlist.firstVideoId ?: item.Playlist.id,
+                                        title = "[Playlist] ${item.Playlist.title}",
+                                        channelName = item.Playlist.channelName.orEmpty(),
+                                        thumbnail = item.Playlist.thumbnail.orEmpty(),
+                                        durationText = item.Playlist.videoCountText
+                                    ),
+                                    onClick = { onOpenPlaylist(item.Playlist.id) },
+                                    prefetchOnFocus = false
                                 )
                             }
                         }
+                        if (continuation != null) {
+                            item(
+                                key = "search_load_more",
+                                contentType = "footer",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    TvButton(
+                                        label = if (loadingMore) "Loading…" else "Load More",
+                                        selected = true,
+                                        onClick = { if (!loadingMore) continuation?.let { runSearch(query, filter, it) } }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SearchKeyTile(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = StColors.Chip,
+            focusedContainerColor = StColors.FocusPillBg,
+            contentColor = StColors.TextPrimary,
+            focusedContentColor = StColors.FocusPillFg
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)),
+            focusedBorder = Border(androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent))
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f)
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
         }
     }
 }

@@ -9,11 +9,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,9 +41,9 @@ import com.streamtube.tv.ui.LoadingPane
 import com.streamtube.tv.ui.StColors
 import com.streamtube.tv.ui.TvAccountButton
 import com.streamtube.tv.ui.TvButton
-import com.streamtube.tv.ui.TvChip
 import com.streamtube.tv.ui.TvTextField
 import com.streamtube.tv.ui.VideoCard
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -57,65 +56,68 @@ fun LibraryScreen(
     onPlayVideo: (VideoItemDto) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var playlists by remember { mutableStateOf<List<LocalPlaylistDto>>(emptyList()) }
-    var selectedTab by remember { mutableStateOf<Long>(-1L) }
     var history by remember { mutableStateOf<List<HistoryEntryDto>>(emptyList()) }
-    var playlistVideos by remember { mutableStateOf<List<VideoItemDto>>(emptyList()) }
-    var playlistProgress by remember { mutableStateOf<Map<String, ProgressEntryDto>>(emptyMap()) }
+    var shelves by remember { mutableStateOf<List<Pair<LocalPlaylistDto, List<VideoItemDto>>>>(emptyList()) }
+    var progressMap by remember { mutableStateOf<Map<String, ProgressEntryDto>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var newPlaylistName by remember { mutableStateOf("") }
     var showCreate by remember { mutableStateOf(false) }
 
-    fun loadTab(tabId: Long) {
+    fun reloadAll() {
         scope.launch {
             loading = true
-            playlists = NativeBridge.getLocalPlaylists().getOrDefault(emptyList())
-            if (tabId == -1L) {
-                history = NativeBridge.getHistory("", 200).getOrDefault(emptyList())
-            } else {
-                NativeBridge.getLocalPlaylistItems(tabId).onSuccess { res ->
-                    playlistVideos = res.items.mapNotNull { it.Video }
-                    playlistProgress = res.progress
+            val histDeferred = async { NativeBridge.getHistory("", 40).getOrDefault(emptyList()) }
+            val pls = NativeBridge.getLocalPlaylists().getOrDefault(emptyList())
+            val loadedShelves = pls.map { pl ->
+                async {
+                    val res = NativeBridge.getLocalPlaylistItems(pl.id).getOrNull()
+                    val vids = res?.items?.mapNotNull { it.Video }.orEmpty()
+                    pl to vids to (res?.progress.orEmpty())
                 }
+            }.map { it.await() }
+
+            history = histDeferred.await()
+            val mergedProgress = HashMap<String, ProgressEntryDto>()
+            val shelfPairs = ArrayList<Pair<LocalPlaylistDto, List<VideoItemDto>>>(loadedShelves.size)
+            for ((pair, pMap) in loadedShelves) {
+                shelfPairs.add(pair)
+                mergedProgress.putAll(pMap)
             }
+            shelves = shelfPairs
+            progressMap = mergedProgress
             loading = false
         }
     }
 
     LaunchedEffect(Unit) {
-        loadTab(selectedTab)
+        reloadAll()
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 14.dp),
+                .padding(horizontal = 28.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text("Library", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = StColors.TextPrimary)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                TvAccountButton(authStatus = authStatus, onClick = onOpenAuth)
+                TvAccountButton(
+                    authStatus = authStatus,
+                    onClick = onOpenAuth,
+                    modifier = Modifier
+                        .then(if (history.isEmpty() && shelves.isEmpty()) Modifier.focusRequester(contentFocusRequester) else Modifier)
+                        .focusProperties { left = railFocusRequester }
+                )
                 TvButton(label = "+ New Playlist", onClick = { showCreate = !showCreate })
-                if (selectedTab == -1L && history.isNotEmpty()) {
+                if (history.isNotEmpty()) {
                     TvButton(
                         label = "Clear History",
                         onClick = {
                             scope.launch {
                                 NativeBridge.clearHistory()
-                                loadTab(-1L)
-                            }
-                        }
-                    )
-                } else if (selectedTab > 0L && playlists.firstOrNull { it.id == selectedTab }?.protected == false) {
-                    TvButton(
-                        label = "Delete Playlist",
-                        onClick = {
-                            scope.launch {
-                                NativeBridge.deleteLocalPlaylist(selectedTab)
-                                selectedTab = -1L
-                                loadTab(-1L)
+                                reloadAll()
                             }
                         }
                     )
@@ -127,7 +129,7 @@ fun LibraryScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 6.dp),
+                    .padding(horizontal = 28.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -139,11 +141,10 @@ fun LibraryScreen(
                         val name = newPlaylistName.trim()
                         if (name.isNotEmpty()) {
                             scope.launch {
-                                NativeBridge.createLocalPlaylist(name).onSuccess { newId ->
+                                NativeBridge.createLocalPlaylist(name).onSuccess {
                                     newPlaylistName = ""
                                     showCreate = false
-                                    selectedTab = newId
-                                    loadTab(newId)
+                                    reloadAll()
                                 }
                             }
                         }
@@ -157,11 +158,10 @@ fun LibraryScreen(
                         val name = newPlaylistName.trim()
                         if (name.isNotEmpty()) {
                             scope.launch {
-                                NativeBridge.createLocalPlaylist(name).onSuccess { newId ->
+                                NativeBridge.createLocalPlaylist(name).onSuccess {
                                     newPlaylistName = ""
                                     showCreate = false
-                                    selectedTab = newId
-                                    loadTab(newId)
+                                    reloadAll()
                                 }
                             }
                         }
@@ -170,80 +170,122 @@ fun LibraryScreen(
             }
         }
 
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            item(key = "tab_history", contentType = "lib_tab") {
-                TvChip(
-                    label = "Watch History",
-                    selected = selectedTab == -1L,
-                    onClick = {
-                        selectedTab = -1L
-                        loadTab(-1L)
-                    },
-                    modifier = Modifier
-                        .focusRequester(contentFocusRequester)
-                        .focusProperties { left = railFocusRequester }
-                )
-            }
-            items(playlists, key = { it.id }, contentType = { "lib_tab" }) { pl ->
-                TvChip(
-                    label = "${pl.name} (${pl.count})",
-                    selected = selectedTab == pl.id,
-                    onClick = {
-                        selectedTab = pl.id
-                        loadTab(pl.id)
-                    }
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
         when {
             loading -> LoadingPane("Loading library…")
-            selectedTab == -1L && history.isEmpty() -> ErrorPane("Your local watch history is empty.")
-            selectedTab != -1L && playlistVideos.isEmpty() -> ErrorPane("This playlist has no videos yet.")
-            selectedTab == -1L -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 250.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    itemsIndexed(
-                        items = history,
-                        key = { idx, entry -> "hist_${entry.video.id}_$idx" },
-                        contentType = { _, _ -> "video_card" }
-                    ) { _, entry ->
-                        VideoCard(
-                            video = entry.video,
-                            progress = ProgressEntryDto(entry.progress, entry.duration),
-                            onClick = { onPlayVideo(entry.video) }
-                        )
-                    }
-                }
+            history.isEmpty() && shelves.all { it.second.isEmpty() } -> {
+                ErrorPane("Your watch history and playlists are empty.")
             }
             else -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 250.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                var assignedContentFocus = false
+                LazyColumn(
+                    contentPadding = PaddingValues(vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(26.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    itemsIndexed(
-                        items = playlistVideos,
-                        key = { idx, v -> "pl_${v.id}_$idx" },
-                        contentType = { _, _ -> "video_card" }
-                    ) { _, v ->
-                        VideoCard(
-                            video = v,
-                            progress = playlistProgress[v.id],
-                            onClick = { onPlayVideo(v) }
-                        )
+                    if (history.isNotEmpty()) {
+                        val takeFocusHere = !assignedContentFocus
+                        assignedContentFocus = true
+                        item(key = "shelf_history", contentType = "library_shelf") {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(
+                                    text = "History",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = StColors.TextPrimary,
+                                    modifier = Modifier.padding(horizontal = 28.dp)
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 28.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(20.dp)
+                                ) {
+                                    itemsIndexed(
+                                        items = history,
+                                        key = { idx, entry -> "hist_${entry.video.id}_$idx" },
+                                        contentType = { _, _ -> "video_card" }
+                                    ) { idx, entry ->
+                                        VideoCard(
+                                            video = entry.video,
+                                            progress = ProgressEntryDto(entry.progress, entry.duration),
+                                            onClick = { onPlayVideo(entry.video) },
+                                            modifier = Modifier
+                                                .width(276.dp)
+                                                .then(
+                                                    if (idx == 0 && takeFocusHere) {
+                                                        Modifier
+                                                            .focusRequester(contentFocusRequester)
+                                                            .focusProperties { left = railFocusRequester }
+                                                    } else if (idx == 0) {
+                                                        Modifier.focusProperties { left = railFocusRequester }
+                                                    } else Modifier
+                                                )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    shelves.forEach { (pl, vids) ->
+                        if (vids.isNotEmpty()) {
+                            val takeFocusHere = !assignedContentFocus
+                            assignedContentFocus = true
+                            item(key = "shelf_pl_${pl.id}", contentType = "library_shelf") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 28.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "${pl.name} (${vids.size})",
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StColors.TextPrimary
+                                        )
+                                        if (!pl.protected) {
+                                            TvButton(
+                                                label = "Delete",
+                                                onClick = {
+                                                    scope.launch {
+                                                        NativeBridge.deleteLocalPlaylist(pl.id)
+                                                        reloadAll()
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 28.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(20.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            items = vids,
+                                            key = { idx, v -> "pl_${pl.id}_${v.id}_$idx" },
+                                            contentType = { _, _ -> "video_card" }
+                                        ) { idx, v ->
+                                            VideoCard(
+                                                video = v,
+                                                progress = progressMap[v.id],
+                                                onClick = { onPlayVideo(v) },
+                                                modifier = Modifier
+                                                    .width(276.dp)
+                                                    .then(
+                                                        if (idx == 0 && takeFocusHere) {
+                                                            Modifier
+                                                                .focusRequester(contentFocusRequester)
+                                                                .focusProperties { left = railFocusRequester }
+                                                        } else if (idx == 0) {
+                                                            Modifier.focusProperties { left = railFocusRequester }
+                                                        } else Modifier
+                                                    )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

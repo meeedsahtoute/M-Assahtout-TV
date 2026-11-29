@@ -117,18 +117,32 @@ fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
     }
 }
 
-type Cache = std::collections::HashMap<String, (StreamInfo, std::time::Instant)>;
+struct CacheEntry {
+    info: StreamInfo,
+    inserted_at: std::time::Instant,
+    last_used_seq: u64,
+}
+
+type Cache = std::collections::HashMap<String, CacheEntry>;
 
 fn cache() -> &'static parking_lot::Mutex<Cache> {
     static C: std::sync::OnceLock<parking_lot::Mutex<Cache>> = std::sync::OnceLock::new();
     C.get_or_init(Default::default)
 }
 
-const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
+static CACHE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(240);
+const MAX_CACHE_ENTRIES: usize = 16;
 
 fn cache_get(id: &str) -> Option<StreamInfo> {
-    let c = cache().lock();
-    c.get(id).filter(|(_, t)| t.elapsed() < CACHE_TTL && !c.is_empty()).map(|(i, _)| i.clone())
+    let mut c = cache().lock();
+    let entry = c.get_mut(id)?;
+    if entry.inserted_at.elapsed() >= CACHE_TTL {
+        c.remove(id);
+        return None;
+    }
+    entry.last_used_seq = CACHE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Some(entry.info.clone())
 }
 
 fn cache_put(id: &str, info: &StreamInfo) {
@@ -136,8 +150,25 @@ fn cache_put(id: &str, info: &StreamInfo) {
         return; // live manifests expire quickly
     }
     let mut c = cache().lock();
-    c.retain(|_, (_, t)| t.elapsed() < CACHE_TTL);
-    c.insert(id.to_string(), (info.clone(), std::time::Instant::now()));
+    c.retain(|_, entry| entry.inserted_at.elapsed() < CACHE_TTL);
+    if !c.contains_key(id) && c.len() >= MAX_CACHE_ENTRIES {
+        if let Some(lru_key) = c
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used_seq)
+            .map(|(k, _)| k.clone())
+        {
+            c.remove(&lru_key);
+        }
+    }
+    let seq = CACHE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    c.insert(
+        id.to_string(),
+        CacheEntry {
+            info: info.clone(),
+            inserted_at: std::time::Instant::now(),
+            last_used_seq: seq,
+        },
+    );
 }
 
 /// Removes a cached entry (e.g. after its URLs failed to play).

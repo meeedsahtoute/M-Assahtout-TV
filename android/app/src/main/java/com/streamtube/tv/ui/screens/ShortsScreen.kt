@@ -31,10 +31,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -49,7 +51,8 @@ import com.streamtube.tv.player.ExoPlayerController
 import com.streamtube.tv.ui.ErrorPane
 import com.streamtube.tv.ui.LoadingPane
 import com.streamtube.tv.ui.StColors
-import com.streamtube.tv.ui.TvButton
+import com.streamtube.tv.ui.TvCircleIconButton
+import com.streamtube.tv.ui.TvIcons
 import kotlinx.coroutines.launch
 
 @Composable
@@ -115,6 +118,8 @@ fun ShortsScreen(
                 audioOnly = false
             )
         }
+        // Speculative prefetch next Short in feed
+        shorts.getOrNull(index + 1)?.id?.let { NativeBridge.prefetchVideoAsync(it) }
         if (index >= shorts.size - 2 && continuation != null) {
             loadMore(continuation)
         }
@@ -146,11 +151,11 @@ fun ShortsScreen(
         error != null -> ErrorPane(error!!, onRetry = { loadMore(null) })
         current == null -> ErrorPane("No Shorts available", onRetry = { loadMore(null) })
         else -> {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black)
-                    .padding(24.dp)
+                    .background(StColors.Background)
+                    .padding(vertical = 20.dp)
                     .onKeyEvent { ev ->
                         if (ev.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
                             when (ev.nativeKeyEvent.keyCode) {
@@ -171,91 +176,130 @@ fun ShortsScreen(
                         } else false
                     }
                     .focusable(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .aspectRatio(9f / 16f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF111116))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.Bottom
                 ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            (LayoutInflater.from(ctx).inflate(R.layout.exo_surface_view, null, false) as PlayerView).apply {
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                player = controller.player
+                    // Centered 9:16 Vertical Shorts Stage with Bottom Gradient Info Overlay
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .aspectRatio(9f / 16f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xFF141414))
+                    ) {
+                        AndroidView(
+                            factory = { ctx ->
+                                (LayoutInflater.from(ctx).inflate(R.layout.exo_surface_view, null, false) as PlayerView).apply {
+                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                    player = controller.player
+                                }
+                            },
+                            update = { pv ->
+                                if (pv.player !== controller.player) pv.player = controller.player
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        if (!pState.isPlaying && !pState.isBuffering) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .background(Color(0xB3000000), RoundedCornerShape(24.dp))
+                                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                            ) {
+                                Text("Paused", color = Color.White, fontWeight = FontWeight.SemiBold)
                             }
-                        },
-                        update = { pv ->
-                            if (pv.player !== controller.player) pv.player = controller.player
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    if (!pState.isPlaying && !pState.isBuffering) {
+                        }
+
+                        // Bottom-left Channel Pill + Title Overlay
                         Box(
                             modifier = Modifier
-                                .align(Alignment.Center)
-                                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
-                                .padding(horizontal = 18.dp, vertical = 10.dp)
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Transparent, Color(0xCC000000))
+                                    )
+                                )
+                                .padding(horizontal = 16.dp, vertical = 16.dp)
                         ) {
-                            Text("Paused", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (current.channelName.isNotBlank()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .background(Color(0x99272727), RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = current.channelName,
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = current.title.ifBlank { "YouTube Short" },
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${index + 1} / ${shorts.size}  •  Up/Down to switch",
+                                    color = StColors.TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
                         }
                     }
-                }
 
-                Column(
-                    modifier = Modifier
-                        .padding(start = 28.dp)
-                        .fillMaxWidth(0.45f),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text(
-                        text = "Short ${index + 1} / ${shorts.size}",
-                        color = StColors.TextMuted,
-                        fontSize = 12.sp
-                    )
-                    Text(
-                        text = current.title.ifBlank { "YouTube Short (${current.id})" },
-                        color = StColors.TextPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (current.channelName.isNotBlank()) {
-                        Text(current.channelName, color = StColors.TextSecondary, fontSize = 15.sp)
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TvButton(
-                            label = "Previous",
-                            onClick = { if (index > 0) index -= 1 }
-                        )
-                        TvButton(
-                            label = "Next Short",
-                            selected = true,
-                            onClick = { if (index + 1 < shorts.size) index += 1 }
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TvButton(
+                    // Right-side Floating Circular TV Action Buttons
+                    Column(
+                        modifier = Modifier.padding(bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        TvCircleIconButton(
+                            icon = if (pState.isPlaying) TvIcons.Pause else TvIcons.Play,
                             label = if (pState.isPlaying) "Pause" else "Play",
-                            onClick = { controller.togglePlayPause() }
+                            onClick = { controller.togglePlayPause() },
+                            showLabelAlways = true
                         )
-                        TvButton(
-                            label = "Full Player",
-                            onClick = { onOpenInFullPlayer(current) }
+                        TvCircleIconButton(
+                            icon = TvIcons.Bolt,
+                            label = "Next",
+                            onClick = { if (index + 1 < shorts.size) index += 1 },
+                            showLabelAlways = true
+                        )
+                        TvCircleIconButton(
+                            icon = TvIcons.SkipSilence,
+                            label = "Prev",
+                            onClick = { if (index > 0) index -= 1 },
+                            showLabelAlways = true
                         )
                         current.channelId?.let { cid ->
-                            TvButton(label = "Channel", onClick = { onOpenChannel(cid) })
+                            TvCircleIconButton(
+                                icon = TvIcons.Account,
+                                label = "Channel",
+                                onClick = { onOpenChannel(cid) },
+                                showLabelAlways = true
+                            )
                         }
+                        TvCircleIconButton(
+                            icon = TvIcons.Tune,
+                            label = "Full Player",
+                            onClick = { onOpenInFullPlayer(current) },
+                            showLabelAlways = true
+                        )
+                        Spacer(Modifier.height(4.dp))
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Tip: Press Up / Down on your TV remote to switch Shorts, OK to pause.",
-                        color = StColors.TextMuted,
-                        fontSize = 12.sp
-                    )
                 }
             }
         }
