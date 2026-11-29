@@ -166,14 +166,74 @@ pub struct Votes {
     pub rating: f64,
 }
 
+struct RydCacheEntry {
+    votes: Votes,
+    inserted_at: std::time::Instant,
+    last_used_seq: u64,
+}
+
+fn ryd_cache() -> &'static Mutex<HashMap<String, RydCacheEntry>> {
+    static C: OnceLock<Mutex<HashMap<String, RydCacheEntry>>> = OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+static RYD_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+const RYD_TTL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+const RYD_MAX_ENTRIES: usize = 64;
+
 pub fn ryd_votes(video_id: &str) -> Result<Votes> {
-    let v = http::get_json(&format!("https://returnyoutubedislikeapi.com/votes?videoId={video_id}"))?;
-    Ok(Votes {
+    {
+        let mut cache = ryd_cache().lock();
+        if let Some(entry) = cache.get_mut(video_id) {
+            if entry.inserted_at.elapsed() < RYD_TTL {
+                entry.last_used_seq = RYD_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return Ok(entry.votes.clone());
+            }
+            cache.remove(video_id);
+        }
+    }
+
+    let url = format!("https://returnyoutubedislikeapi.com/votes?videoId={video_id}");
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(3)))
+        .http_status_as_error(false)
+        .user_agent(http::BROWSER_UA)
+        .build()
+        .new_agent();
+    let mut resp = agent.get(&url).header("Accept", "application/json").call()?;
+    if resp.status().as_u16() >= 400 {
+        anyhow::bail!("RYD HTTP {}", resp.status().as_u16());
+    }
+    let text = resp.body_mut().read_to_string()?;
+    let v: Value = serde_json::from_str(&text)?;
+    let votes = Votes {
         likes: v.get("likes").and_then(Value::as_u64).unwrap_or(0),
         dislikes: v.get("dislikes").and_then(Value::as_u64).unwrap_or(0),
         views: v.get("viewCount").and_then(Value::as_u64).unwrap_or(0),
         rating: v.get("rating").and_then(Value::as_f64).unwrap_or(0.0),
-    })
+    };
+
+    let mut cache = ryd_cache().lock();
+    cache.retain(|_, e| e.inserted_at.elapsed() < RYD_TTL);
+    if !cache.contains_key(video_id) && cache.len() >= RYD_MAX_ENTRIES {
+        if let Some(lru_key) = cache
+            .iter()
+            .min_by_key(|(_, e)| e.last_used_seq)
+            .map(|(k, _)| k.clone())
+        {
+            cache.remove(&lru_key);
+        }
+    }
+    let seq = RYD_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    cache.insert(
+        video_id.to_string(),
+        RydCacheEntry {
+            votes: votes.clone(),
+            inserted_at: std::time::Instant::now(),
+            last_used_seq: seq,
+        },
+    );
+    Ok(votes)
 }
 
 // ───────────────────────── RSS ─────────────────────────

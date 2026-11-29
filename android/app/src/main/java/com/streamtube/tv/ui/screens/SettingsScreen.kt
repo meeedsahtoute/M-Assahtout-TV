@@ -1,18 +1,13 @@
 package com.streamtube.tv.ui.screens
 
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -33,13 +28,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.streamtube.tv.BuildConfig
 import com.streamtube.tv.StreamTubeApp
+import com.streamtube.tv.core.AppUpdater
 import com.streamtube.tv.core.AuthStatusDto
 import com.streamtube.tv.core.DeviceCodeDto
 import com.streamtube.tv.core.NativeBridge
@@ -51,12 +46,12 @@ import com.streamtube.tv.ui.TvButton
 import com.streamtube.tv.ui.TvTextField
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.File
 
 @Composable
 fun SettingsScreen(
     onSettingsChanged: (SettingsDto) -> Unit,
-    onAuthChanged: () -> Unit = {}
+    onAuthChanged: () -> Unit = {},
+    onShowUpdate: (UpdateCheckDto) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -67,7 +62,6 @@ fun SettingsScreen(
     var proxyInput by remember { mutableStateOf("") }
     var updateInfo by remember { mutableStateOf<UpdateCheckDto?>(null) }
     var updateStatus by remember { mutableStateOf<String?>(null) }
-    var downloadingUpdate by remember { mutableStateOf(false) }
 
     val companionUrl = remember { StreamTubeApp.instance.companionServer.getLanUrl() }
 
@@ -512,7 +506,7 @@ fun SettingsScreen(
                     updateStatus?.let { Text(it, color = StColors.TextPrimary, fontSize = 13.sp) }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TvButton(
-                            label = "Check GitHub Releases",
+                            label = "Check for Updates",
                             selected = true,
                             onClick = {
                                 scope.launch {
@@ -520,44 +514,34 @@ fun SettingsScreen(
                                     NativeBridge.checkGitHubUpdate(BuildConfig.VERSION_NAME).fold(
                                         onSuccess = { rel ->
                                             updateInfo = rel
-                                            updateStatus = if (rel.hasUpdate && rel.apkUrl != null) {
+                                            val newer = rel.hasUpdate &&
+                                                rel.apkUrl != null &&
+                                                AppUpdater.isNewerVersion(rel.tag, BuildConfig.VERSION_NAME)
+                                            updateStatus = if (newer) {
                                                 "Update available: ${rel.name} (${rel.tag})"
                                             } else if (rel.apkUrl != null) {
                                                 "Up to date (latest release: ${rel.tag})"
                                             } else {
                                                 "No APK release published yet (${rel.page})"
                                             }
+                                            if (newer) onShowUpdate(rel)
                                         },
                                         onFailure = { e -> updateStatus = "Check failed: ${e.message}" }
                                     )
                                 }
                             }
                         )
+                        TvButton(
+                            label = "Auto-Check: ${onOff(settings.checkUpdates)}",
+                            selected = settings.checkUpdates,
+                            onClick = { save { it.copy(checkUpdates = !it.checkUpdates) } }
+                        )
                         val apkUrl = updateInfo?.apkUrl
                         if (updateInfo?.hasUpdate == true && apkUrl != null) {
                             TvButton(
-                                label = if (downloadingUpdate) "Downloading APK…" else "Download & Install APK",
+                                label = "Install Update (${updateInfo?.tag})",
                                 selected = true,
-                                onClick = {
-                                    if (!downloadingUpdate) {
-                                        scope.launch {
-                                            downloadingUpdate = true
-                                            updateStatus = "Downloading ${updateInfo?.apkName ?: "update.apk"}…"
-                                            val dest = File(context.cacheDir, "M-Assahtout-TV-Update.apk").absolutePath
-                                            NativeBridge.downloadApk(apkUrl, dest, updateInfo?.sha256).fold(
-                                                onSuccess = { path ->
-                                                    downloadingUpdate = false
-                                                    updateStatus = "Downloaded! Launching Android installer…"
-                                                    launchApkInstaller(context, File(path))
-                                                },
-                                                onFailure = { e ->
-                                                    downloadingUpdate = false
-                                                    updateStatus = "Download failed: ${e.message}"
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
+                                onClick = { updateInfo?.let(onShowUpdate) }
                             )
                         }
                     }
@@ -611,19 +595,6 @@ fun SettingsScreen(
 }
 
 private fun onOff(v: Boolean): String = if (v) "ON" else "OFF"
-
-private fun launchApkInstaller(context: android.content.Context, apkFile: File) {
-    val uri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
-    } else {
-        Uri.fromFile(apkFile)
-    }
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, "application/vnd.android.package-archive")
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    context.startActivity(intent)
-}
 
 @Composable
 private fun SettingsCard(

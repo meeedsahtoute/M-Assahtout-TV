@@ -320,6 +320,36 @@ object TvIcons {
         }
     }
 
+    val Lyrics: ImageVector by lazy {
+        vec("Lyrics") {
+            path(fill = black) {
+                moveTo(12f, 3f); verticalLineTo(13.55f)
+                curveToRelative(-0.59f, -0.34f, -1.27f, -0.55f, -2f, -0.55f)
+                curveToRelative(-2.21f, 0f, -4f, 1.79f, -4f, 4f)
+                reflectiveCurveToRelative(1.79f, 4f, 4f, 4f)
+                reflectiveCurveToRelative(4f, -1.79f, 4f, -4f)
+                verticalLineTo(7f); horizontalLineTo(18f); verticalLineTo(3f); close()
+            }
+        }
+    }
+
+    val Bedtime: ImageVector by lazy {
+        vec("Bedtime") {
+            path(fill = black) {
+                moveTo(12.34f, 2.02f)
+                curveToRelative(-0.98f, -0.02f, -1.97f, 0.14f, -2.93f, 0.49f)
+                curveTo(5.65f, 3.9f, 3.0f, 7.64f, 3.0f, 12.0f)
+                curveToRelative(0f, 5.52f, 4.48f, 10f, 10f, 10f)
+                curveToRelative(4.11f, 0f, 7.64f, -2.49f, 9.18f, -6.04f)
+                curveToRelative(0.24f, -0.55f, -0.22f, -1.16f, -0.81f, -1.04f)
+                curveToRelative(-0.77f, 0.15f, -1.58f, 0.21f, -2.41f, 0.15f)
+                curveToRelative(-4.2f, -0.31f, -7.54f, -3.77f, -7.65f, -7.98f)
+                curveToRelative(-0.05f, -1.78f, 0.48f, -3.44f, 1.43f, -4.81f)
+                curveToRelative(0.28f, -0.4f, 0.02f, -0.96f, -0.4f, -1.26f); close()
+            }
+        }
+    }
+
     val Backspace: ImageVector by lazy {
         vec("Backspace") {
             path(fill = black) {

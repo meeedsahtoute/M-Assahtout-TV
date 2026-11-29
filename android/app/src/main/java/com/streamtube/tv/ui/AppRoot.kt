@@ -64,13 +64,16 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
+import com.streamtube.tv.BuildConfig
 import com.streamtube.tv.R
 import com.streamtube.tv.StreamTubeApp
+import com.streamtube.tv.core.AppUpdater
 import com.streamtube.tv.core.AuthStatusDto
 import com.streamtube.tv.core.FeedCache
 import com.streamtube.tv.core.NativeBridge
 import com.streamtube.tv.core.ResolvedUrlDto
 import com.streamtube.tv.core.SettingsDto
+import com.streamtube.tv.core.UpdateCheckDto
 import com.streamtube.tv.core.VideoItemDto
 import com.streamtube.tv.ui.screens.ChannelScreen
 import com.streamtube.tv.ui.screens.HomeScreen
@@ -124,6 +127,8 @@ fun AppRoot() {
 
     var showAuthOverlay by remember { mutableStateOf(false) }
     var firstRunWelcome by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<UpdateCheckDto?>(null) }
+    var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
     var exitHintVisible by remember { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
 
@@ -156,6 +161,24 @@ fun AppRoot() {
                 showAuthOverlay = true
             } else {
                 pendingContentFocus = true
+            }
+        }
+    }
+
+    // Background silent GitHub Release auto-update check (5s after launch)
+    LaunchedEffect(showSplash) {
+        if (!showSplash) {
+            delay(5000L)
+            if (settings.checkUpdates && availableUpdate == null) {
+                NativeBridge.checkGitHubUpdate(BuildConfig.VERSION_NAME).onSuccess { rel ->
+                    if (rel.hasUpdate &&
+                        rel.apkUrl != null &&
+                        rel.tag != dismissedUpdateTag &&
+                        AppUpdater.isNewerVersion(rel.tag, BuildConfig.VERSION_NAME)
+                    ) {
+                        availableUpdate = rel
+                    }
+                }
             }
         }
     }
@@ -264,7 +287,7 @@ fun AppRoot() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .focusProperties { canFocus = !showSplash && !showAuthOverlay }
+                        .focusProperties { canFocus = !showSplash && !showAuthOverlay && availableUpdate == null }
                         .graphicsLayer {
                             alpha = if (showSplash) homeRevealProgress.coerceIn(0f, 1f) else 1f
                         }
@@ -344,6 +367,9 @@ fun AppRoot() {
                                             onAuthChanged = {
                                                 refreshAuthFromNative()
                                                 authRefreshNonce += 1
+                                            },
+                                            onShowUpdate = { upd ->
+                                                availableUpdate = upd
                                             }
                                         )
                                     }
@@ -411,6 +437,18 @@ fun AppRoot() {
                         markOnboardingSeen()
                         showAuthOverlay = false
                         firstRunWelcome = false
+                        pendingContentFocus = true
+                    }
+                )
+            }
+
+            if (availableUpdate != null && !showSplash && !showAuthOverlay) {
+                val upd = availableUpdate!!
+                UpdateDialog(
+                    info = upd,
+                    onDismiss = {
+                        dismissedUpdateTag = upd.tag
+                        availableUpdate = null
                         pendingContentFocus = true
                     }
                 )

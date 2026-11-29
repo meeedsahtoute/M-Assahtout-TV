@@ -1749,14 +1749,48 @@ pub extern "system" fn Java_com_streamtube_tv_core_NativeBridge_nativeCheckGitHu
 ) -> jstring {
     let cur = req_str(&mut env, current_version);
     jni_json(&mut env, || {
-        let v = http::get_json(&format!(
-            "https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=15"
-        ))?;
-        let list = v
-            .as_array()
-            .ok_or_else(|| anyhow!("unexpected reply from GitHub"))?;
+        // Prefer /releases/latest first; fall back to /releases list if latest lacks an .apk asset.
+        let latest_doc = http::get_json(&format!(
+            "https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
+        ))
+        .ok();
+        let list_doc = if latest_doc
+            .as_ref()
+            .and_then(|r| r.get("assets").and_then(Value::as_array))
+            .is_some_and(|assets| {
+                assets.iter().any(|a| {
+                    a.get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_ascii_lowercase()
+                        .ends_with(".apk")
+                })
+            }) {
+            None
+        } else {
+            http::get_json(&format!(
+                "https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=15"
+            ))
+            .ok()
+        };
+
+        let mut candidates: Vec<&Value> = Vec::new();
+        if let Some(ref doc) = latest_doc {
+            if doc.get("tag_name").is_some() {
+                candidates.push(doc);
+            }
+        }
+        if let Some(ref list_val) = list_doc {
+            if let Some(arr) = list_val.as_array() {
+                candidates.extend(arr.iter());
+            }
+        }
+        if candidates.is_empty() {
+            return Err(anyhow!("unable to reach GitHub Releases API"));
+        }
+
         let mut best: Option<(String, &Value, &Value)> = None;
-        for r in list {
+        for r in candidates {
             if r.get("draft").and_then(Value::as_bool).unwrap_or(false) {
                 continue;
             }

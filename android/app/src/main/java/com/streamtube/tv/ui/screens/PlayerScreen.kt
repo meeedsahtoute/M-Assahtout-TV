@@ -13,8 +13,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -29,10 +31,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -60,7 +64,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -71,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -84,6 +92,8 @@ import coil.size.Precision
 import com.streamtube.tv.R
 import com.streamtube.tv.core.ChatMessageDto
 import com.streamtube.tv.core.CommentDto
+import com.streamtube.tv.core.LyricsEngine
+import com.streamtube.tv.core.LyricsResult
 import com.streamtube.tv.core.NativeBridge
 import com.streamtube.tv.core.SettingsDto
 import com.streamtube.tv.core.TranscriptIndexDto
@@ -113,6 +123,15 @@ private enum class DrawerTab(val label: String) {
     INFO("Description & Stats"),
     COMMENTS("Comments"),
     CHAT("Live Chat")
+}
+
+private enum class SleepOption(val label: String, val minutes: Int?) {
+    OFF("Off", null),
+    M15("15 min", 15),
+    M30("30 min", 30),
+    M45("45 min", 45),
+    M60("60 min", 60),
+    END_OF_VIDEO("End of current video", -1)
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -163,12 +182,76 @@ fun PlayerScreen(
     var searchQuery by remember(currentVideo.id) { mutableStateOf("") }
     var searchHits by remember(currentVideo.id) { mutableStateOf<List<TranscriptSearchHitDto>>(emptyList()) }
 
+    var lyricsOpen by remember(currentVideo.id) { mutableStateOf(false) }
+    var lyricsLoading by remember(currentVideo.id) { mutableStateOf(false) }
+    var lyricsResult by remember(currentVideo.id) { mutableStateOf<LyricsResult?>(null) }
+
+    var sleepOption by remember { mutableStateOf(SleepOption.OFF) }
+    var sleepDeadlineMs by remember { mutableLongStateOf(0L) }
+    var sleepRemainingSecs by remember { mutableIntStateOf(0) }
+    var sleepDialogOpen by remember { mutableStateOf(false) }
+    var sleepTriggered by remember { mutableStateOf(false) }
+
     val rootFocus = remember { FocusRequester() }
     val drawerFocus = remember { FocusRequester() }
     val quickRowFocus = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
     val searchResultsFocus = remember { FocusRequester() }
+    val lyricsFocus = remember { FocusRequester() }
+    val sleepDialogFocus = remember { FocusRequester() }
+    val sleepOverlayFocus = remember { FocusRequester() }
+    val lyricsListState = rememberLazyListState()
     val accent = MaterialTheme.colorScheme.primary
+
+    fun toggleLyrics() {
+        val next = !lyricsOpen
+        lyricsOpen = next
+        if (next) {
+            drawerOpen = false
+            searchOpen = false
+            hudVisible = false
+            if (lyricsResult == null && !lyricsLoading) {
+                lyricsLoading = true
+                scope.launch {
+                    val durSecs = (pState.durationMs / 1000L).takeIf { it > 0L }
+                        ?: bundle?.streams?.lengthSecs
+                        ?: 0L
+                    lyricsResult = LyricsEngine.fetchLyrics(
+                        context = context,
+                        videoId = currentVideo.id,
+                        rawTitle = currentVideo.title,
+                        channelName = currentVideo.channelName,
+                        durationSecs = durSecs
+                    )
+                    lyricsLoading = false
+                }
+            }
+        } else {
+            touchHud()
+        }
+    }
+
+    fun applySleepOption(opt: SleepOption) {
+        sleepOption = opt
+        sleepTriggered = false
+        sleepDialogOpen = false
+        when {
+            opt == SleepOption.OFF -> {
+                sleepDeadlineMs = 0L
+                sleepRemainingSecs = 0
+            }
+            opt == SleepOption.END_OF_VIDEO -> {
+                sleepDeadlineMs = 0L
+                sleepRemainingSecs = 0
+            }
+            opt.minutes != null && opt.minutes > 0 -> {
+                val secs = opt.minutes * 60
+                sleepRemainingSecs = secs
+                sleepDeadlineMs = System.currentTimeMillis() + secs * 1000L
+            }
+        }
+        touchHud()
+    }
 
     fun openVideoSearch() {
         searchOpen = true
@@ -268,10 +351,12 @@ fun PlayerScreen(
     }
 
     val activity = context as? Activity
-    DisposableEffect(activity, pState.isPlaying, pState.isBuffering) {
+    DisposableEffect(activity, pState.isPlaying, pState.isBuffering, sleepTriggered) {
         val win = activity?.window
-        if (win != null && (pState.isPlaying || pState.isBuffering)) {
+        if (win != null && !sleepTriggered && (pState.isPlaying || pState.isBuffering)) {
             win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            win?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         onDispose {
             win?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -287,6 +372,21 @@ fun PlayerScreen(
 
     BackHandler {
         when {
+            sleepTriggered -> {
+                sleepTriggered = false
+                sleepOption = SleepOption.OFF
+                sleepDeadlineMs = 0L
+                controller.player.playWhenReady = true
+                touchHud()
+            }
+            sleepDialogOpen -> {
+                sleepDialogOpen = false
+                touchHud()
+            }
+            lyricsOpen -> {
+                lyricsOpen = false
+                touchHud()
+            }
             searchOpen -> {
                 searchOpen = false
                 touchHud()
@@ -390,8 +490,40 @@ fun PlayerScreen(
         }
     }
 
-    // Autoplay next video when ended
+    // Timed Sleep Timer countdown
+    LaunchedEffect(sleepOption, sleepDeadlineMs, sleepTriggered) {
+        if (sleepTriggered || sleepOption == SleepOption.OFF || sleepOption == SleepOption.END_OF_VIDEO) return@LaunchedEffect
+        while (!sleepTriggered && sleepDeadlineMs > 0L) {
+            val rem = ((sleepDeadlineMs - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0)
+            sleepRemainingSecs = rem
+            if (rem <= 0) {
+                controller.player.playWhenReady = false
+                hudVisible = false
+                drawerOpen = false
+                searchOpen = false
+                lyricsOpen = false
+                sleepDialogOpen = false
+                sleepTriggered = true
+                break
+            }
+            delay(1000L)
+        }
+    }
+
+    // Autoplay next video when ended (or trigger End-of-Video Sleep Timer first)
     LaunchedEffect(pState.isEnded) {
+        if (pState.isEnded && sleepOption == SleepOption.END_OF_VIDEO && !sleepTriggered) {
+            controller.player.playWhenReady = false
+            sleepOption = SleepOption.OFF
+            sleepDeadlineMs = 0L
+            hudVisible = false
+            drawerOpen = false
+            searchOpen = false
+            lyricsOpen = false
+            sleepDialogOpen = false
+            sleepTriggered = true
+            return@LaunchedEffect
+        }
         if (pState.isEnded && settings.autoplayNext && !pState.loopVideo) {
             val next = bundle?.watch?.playlist?.items?.let { pl ->
                 val idx = pl.indexOfFirst { it.id == currentVideo.id }
@@ -429,8 +561,11 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(drawerOpen, searchOpen) {
+    LaunchedEffect(drawerOpen, searchOpen, lyricsOpen, sleepDialogOpen, sleepTriggered) {
         when {
+            sleepTriggered -> runCatching { sleepOverlayFocus.requestFocus() }
+            sleepDialogOpen -> runCatching { sleepDialogFocus.requestFocus() }
+            lyricsOpen -> runCatching { lyricsFocus.requestFocus() }
             searchOpen -> runCatching { searchFocus.requestFocus() }
             drawerOpen -> runCatching { drawerFocus.requestFocus() }
             else -> runCatching { rootFocus.requestFocus() }
@@ -485,6 +620,30 @@ fun PlayerScreen(
             .focusRequester(rootFocus)
             .onKeyEvent { ev ->
                 if (ev.nativeKeyEvent.action != KeyEvent.ACTION_DOWN) return@onKeyEvent false
+                if (sleepTriggered) {
+                    sleepTriggered = false
+                    sleepOption = SleepOption.OFF
+                    sleepDeadlineMs = 0L
+                    controller.player.playWhenReady = true
+                    touchHud()
+                    return@onKeyEvent true
+                }
+                if (sleepDialogOpen) {
+                    if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
+                        sleepDialogOpen = false
+                        touchHud()
+                        return@onKeyEvent true
+                    }
+                    return@onKeyEvent false
+                }
+                if (lyricsOpen) {
+                    if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
+                        lyricsOpen = false
+                        touchHud()
+                        return@onKeyEvent true
+                    }
+                    return@onKeyEvent false
+                }
                 if (searchOpen) {
                     if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
                         searchOpen = false
@@ -689,7 +848,7 @@ fun PlayerScreen(
                 }
 
                 // 5. Official YouTube TV (Cobalt) Player OSD & Up-Next / Controls Shelf
-                if ((hudVisible || drawerOpen) && !searchOpen) {
+                if ((hudVisible || drawerOpen) && !searchOpen && !lyricsOpen && !sleepDialogOpen && !sleepTriggered) {
                     val b = bundle
                     val posSecs = pState.positionMs / 1000.0
                     val activeChapter = remember(b?.watch?.chapters, pState.positionMs) {
@@ -707,7 +866,7 @@ fun PlayerScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(150.dp)
+                                .height(160.dp)
                                 .align(Alignment.TopCenter)
                                 .background(
                                     Brush.verticalGradient(
@@ -732,10 +891,10 @@ fun PlayerScreen(
                                 )
                         )
 
-                        // Top-Left Title + Muted Channel & Video Meta
+                        // Top-Left Title + Muted Channel, Video Meta & Return YouTube Dislike Ratio Bar
                         Column(
                             modifier = Modifier
-                                .fillMaxWidth(0.8f)
+                                .fillMaxWidth(0.74f)
                                 .align(Alignment.TopStart)
                                 .padding(horizontal = 36.dp, vertical = 26.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -766,6 +925,58 @@ fun PlayerScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            b?.votes?.let { v ->
+                                val totalVotes = (v.likes + v.dislikes).coerceAtLeast(1L)
+                                val likeRatio = (v.likes.toFloat() / totalVotes.toFloat()).coerceIn(0f, 1f)
+                                Spacer(Modifier.height(2.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = "👍 ${formatCompactCount(v.likes)}   •   👎 ${formatCompactCount(v.dislikes)}",
+                                        color = StColors.TextPrimary.copy(alpha = 0.88f),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .width(160.dp)
+                                            .height(2.dp)
+                                            .clip(RoundedCornerShape(1.dp))
+                                            .background(Color(0xFF444444))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(likeRatio)
+                                                .height(2.dp)
+                                                .background(Color.White)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Top-Right Active Sleep Timer Indicator Pill
+                        if (sleepOption != SleepOption.OFF) {
+                            val badgeText = when (sleepOption) {
+                                SleepOption.END_OF_VIDEO -> "Sleep: End of video"
+                                else -> {
+                                    val mins = ((sleepRemainingSecs + 59) / 60).coerceAtLeast(1)
+                                    "Sleep: ${mins}m"
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(horizontal = 36.dp, vertical = 26.dp)
+                                    .background(StColors.OsdButtonBg, RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    color = StColors.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
 
                         // Bottom Timeline + Circular Cobalt OSD Actions / Up Next Shelf
@@ -1012,6 +1223,27 @@ fun PlayerScreen(
                                             label = "Transcript",
                                             selected = searchOpen,
                                             onClick = { openVideoSearch() }
+                                        )
+                                    }
+                                    item(key = "osd_lyrics", contentType = "osd_btn") {
+                                        TvCircleIconButton(
+                                            icon = TvIcons.Lyrics,
+                                            label = "Lyrics",
+                                            selected = lyricsOpen,
+                                            onClick = { toggleLyrics() }
+                                        )
+                                    }
+                                    item(key = "osd_sleep_timer", contentType = "osd_btn") {
+                                        val sleepLbl = when (sleepOption) {
+                                            SleepOption.OFF -> "Sleep Timer"
+                                            SleepOption.END_OF_VIDEO -> "End Video"
+                                            else -> "${((sleepRemainingSecs + 59) / 60).coerceAtLeast(1)}m"
+                                        }
+                                        TvCircleIconButton(
+                                            icon = TvIcons.Bedtime,
+                                            label = sleepLbl,
+                                            selected = sleepOption != SleepOption.OFF,
+                                            onClick = { sleepDialogOpen = true; touchHud() }
                                         )
                                     }
                                     item(key = "osd_audio_only", contentType = "osd_btn") {
@@ -1358,10 +1590,29 @@ fun PlayerScreen(
                                                     val stats = buildString {
                                                         append("${b?.watch?.viewsText.orEmpty()}  •  ${b?.watch?.dateText.orEmpty()}")
                                                         b?.votes?.let { v ->
-                                                            append("  •  Likes: ${formatCompactCount(v.likes)}  •  Dislikes (RYD): ${formatCompactCount(v.dislikes)}")
+                                                            append("  •  👍 ${formatCompactCount(v.likes)}  •  👎 ${formatCompactCount(v.dislikes)}")
                                                         }
                                                     }
                                                     Text(stats, color = StColors.TextSecondary, fontSize = 13.sp)
+                                                    b?.votes?.let { v ->
+                                                        val totalVotes = (v.likes + v.dislikes).coerceAtLeast(1L)
+                                                        val ratio = (v.likes.toFloat() / totalVotes.toFloat()).coerceIn(0f, 1f)
+                                                        Spacer(Modifier.height(6.dp))
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .width(200.dp)
+                                                                .height(2.dp)
+                                                                .clip(RoundedCornerShape(1.dp))
+                                                                .background(Color(0xFF444444))
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth(ratio)
+                                                                    .height(2.dp)
+                                                                    .background(Color.White)
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                                 item {
                                                     Text(
@@ -1541,6 +1792,220 @@ fun PlayerScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                // 7. Live Synced Lyrics Overlay (LRCLIB — Apple Music TV Style)
+                if (lyricsOpen) {
+                    val lines = lyricsResult?.lines.orEmpty()
+                    val isSynced = lyricsResult?.synced == true
+                    val activeIdx = remember(lines, isSynced, pState.positionMs) {
+                        if (isSynced && lines.isNotEmpty()) {
+                            lines.indexOfLast { it.timeMs <= pState.positionMs }
+                        } else -1
+                    }
+
+                    LaunchedEffect(activeIdx, lyricsOpen, isSynced) {
+                        if (lyricsOpen && isSynced && activeIdx >= 0) {
+                            val scrollTarget = (activeIdx - 2).coerceAtLeast(0)
+                            runCatching { lyricsListState.animateScrollToItem(scrollTarget) }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(45f)
+                            .background(Color(0xE00F0F0F))
+                            .pointerInput(Unit) { detectTapGestures { } }
+                            .padding(horizontal = 64.dp, vertical = 38.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(20.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = lyricsResult?.track?.ifBlank { currentVideo.title } ?: currentVideo.title,
+                                        color = StColors.TextPrimary,
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val artistSub = lyricsResult?.artist?.takeIf { it.isNotBlank() } ?: currentVideo.channelName
+                                    Text(
+                                        text = if (isSynced) "$artistSub  •  Synced Lyrics" else artistSub,
+                                        color = StColors.TextSecondary,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                TvButton(
+                                    label = "Close (Back)",
+                                    selected = true,
+                                    onClick = {
+                                        lyricsOpen = false
+                                        touchHud()
+                                    },
+                                    modifier = Modifier.focusRequester(lyricsFocus)
+                                )
+                            }
+
+                            when {
+                                lyricsLoading -> LoadingPane("Fetching synced lyrics…")
+                                lyricsResult?.found != true || lines.isEmpty() -> {
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "No lyrics found for this track",
+                                            color = StColors.TextSecondary,
+                                            fontSize = 22.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    LazyColumn(
+                                        state = lyricsListState,
+                                        contentPadding = PaddingValues(vertical = 36.dp),
+                                        verticalArrangement = Arrangement.spacedBy(22.dp),
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        itemsIndexed(
+                                            items = lines,
+                                            key = { idx, ln -> "lyr_${ln.timeMs}_$idx" },
+                                            contentType = { _, _ -> "lyric_line" }
+                                        ) { idx, line ->
+                                            val isCurrent = isSynced && idx == activeIdx
+                                            Text(
+                                                text = line.text,
+                                                color = when {
+                                                    !isSynced -> Color.White.copy(alpha = 0.85f)
+                                                    isCurrent -> Color.White
+                                                    else -> Color.White.copy(alpha = 0.35f)
+                                                },
+                                                fontSize = if (isCurrent) 32.sp else 28.sp,
+                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                                lineHeight = if (isCurrent) 42.sp else 36.sp,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .focusable()
+                                                    .pointerInput(isSynced, line.timeMs) {
+                                                        if (isSynced) {
+                                                            detectTapGestures { controller.seekToMs(line.timeMs) }
+                                                        }
+                                                    }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 8. Cobalt Sleep Timer Selector Dialog
+                if (sleepDialogOpen) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(60f)
+                            .background(Color(0xBF000000))
+                            .pointerInput(Unit) { detectTapGestures { sleepDialogOpen = false; touchHud() } }
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 420.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(StColors.SurfaceElevated)
+                                .border(BorderStroke(1.dp, Color(0xFF3E3E3E)), RoundedCornerShape(18.dp))
+                                .padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Sleep Timer",
+                                color = StColors.TextPrimary,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Pause playback and allow your TV to sleep automatically.",
+                                color = StColors.TextSecondary,
+                                fontSize = 13.sp
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            SleepOption.entries.forEachIndexed { idx, opt ->
+                                TvButton(
+                                    label = opt.label,
+                                    selected = sleepOption == opt,
+                                    onClick = { applySleepOption(opt) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(if (idx == 0) Modifier.focusRequester(sleepDialogFocus) else Modifier)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 9. Sleep Timer Reached Overlay (#050505 calm screen, any key resumes)
+                if (sleepTriggered) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(80f)
+                            .background(Color(0xFF050505))
+                            .focusRequester(sleepOverlayFocus)
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown) {
+                                    sleepTriggered = false
+                                    sleepOption = SleepOption.OFF
+                                    sleepDeadlineMs = 0L
+                                    controller.player.playWhenReady = true
+                                    touchHud()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            .focusable()
+                            .pointerInput(Unit) {
+                                detectTapGestures {
+                                    sleepTriggered = false
+                                    sleepOption = SleepOption.OFF
+                                    sleepDeadlineMs = 0L
+                                    controller.player.playWhenReady = true
+                                    touchHud()
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(32.dp)
+                        ) {
+                            Text(
+                                text = "Sleep Timer Reached",
+                                color = StColors.TextPrimary,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Press any key to resume",
+                                color = StColors.TextSecondary,
+                                fontSize = 15.sp
+                            )
                         }
                     }
                 }
