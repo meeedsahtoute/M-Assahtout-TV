@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
@@ -439,7 +440,7 @@ fun VideoCard(
     }
 
     val focusScale by animateFloatAsState(
-        targetValue = if (focused) 1.04f else 1f,
+        targetValue = if (focused) 1.03f else 1f,
         animationSpec = tween(durationMillis = 110),
         label = "video_card_scale"
     )
@@ -486,7 +487,17 @@ fun VideoCard(
                 scaleX = focusScale
                 scaleY = focusScale
             }
-            .onFocusChanged { focused = it.isFocused },
+            .onFocusChanged { focused = it.isFocused }
+            .onKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown &&
+                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+                ) {
+                    onClick()
+                    true
+                } else {
+                    false
+                }
+            },
         shape = ClickableSurfaceDefaults.shape(ThumbShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color.Transparent,

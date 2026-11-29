@@ -60,6 +60,7 @@ import com.streamtube.tv.R
 import com.streamtube.tv.core.AuthStatusDto
 import com.streamtube.tv.core.DeviceCodeDto
 import com.streamtube.tv.core.NativeBridge
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -90,34 +91,46 @@ fun AuthOverlay(
     var statusMsg by remember { mutableStateOf<String?>(null) }
     var syncing by remember { mutableStateOf(false) }
     var remainingSecs by remember { mutableIntStateOf(0) }
+    var flowJob by remember { mutableStateOf<Job?>(null) }
+    var requestGen by remember { mutableIntStateOf(0) }
+    var autoStarted by remember { mutableStateOf(false) }
 
     val primaryFocus = remember { FocusRequester() }
 
-    fun startDeviceFlow() {
+    fun startDeviceFlow(forceNew: Boolean = false) {
+        if (requestingCode) return
+        if (!forceNew && deviceCode != null) return
+        flowJob?.cancel()
+        val myGen = ++requestGen
         showWelcomeGate = false
         requestingCode = true
         errorMsg = null
         statusMsg = null
         deviceCode = null
-        scope.launch {
+        flowJob = scope.launch {
             NativeBridge.startTvLogin().fold(
                 onSuccess = { dc ->
-                    deviceCode = dc
-                    remainingSecs = dc.expiresIn.toInt().coerceAtLeast(60)
-                    requestingCode = false
+                    if (myGen == requestGen) {
+                        deviceCode = dc
+                        remainingSecs = dc.expiresIn.toInt().coerceAtLeast(60)
+                        requestingCode = false
+                    }
                 },
                 onFailure = { e ->
-                    errorMsg = e.message ?: "Unable to reach Google sign-in service. Check your connection."
-                    requestingCode = false
+                    if (myGen == requestGen) {
+                        errorMsg = e.message ?: "Unable to reach Google sign-in service. Check your connection."
+                        requestingCode = false
+                    }
                 }
             )
         }
     }
 
-    // Automatically begin Device Flow when opened directly while signed out
+    // Automatically begin Device Flow once when opened directly while signed out
     LaunchedEffect(Unit) {
-        if (!authStatus.tvSignedIn && !isFirstRunWelcome) {
-            startDeviceFlow()
+        if (!autoStarted && !authStatus.tvSignedIn && !isFirstRunWelcome) {
+            autoStarted = true
+            startDeviceFlow(forceNew = false)
         }
     }
 
@@ -128,32 +141,41 @@ fun AuthOverlay(
     }
 
     // Countdown timer while device code is shown
-    LaunchedEffect(deviceCode) {
+    LaunchedEffect(deviceCode?.deviceCode) {
         val dc = deviceCode ?: return@LaunchedEffect
         remainingSecs = dc.expiresIn.toInt().coerceAtLeast(60)
-        while (remainingSecs > 0 && deviceCode == dc) {
+        while (remainingSecs > 0 && deviceCode?.deviceCode == dc.deviceCode) {
             delay(1000L)
             remainingSecs = (remainingSecs - 1).coerceAtLeast(0)
         }
     }
 
     // Resilient OAuth 2.0 Device Flow polling loop
-    LaunchedEffect(deviceCode) {
+    LaunchedEffect(deviceCode?.deviceCode) {
         val dc = deviceCode ?: return@LaunchedEffect
         var intervalMs = (dc.interval.coerceAtLeast(5L)) * 1000L
         var transientErrors = 0
-        while (true) {
+        while (deviceCode?.deviceCode == dc.deviceCode) {
             delay(intervalMs)
+            if (deviceCode?.deviceCode != dc.deviceCode) break
             val res = NativeBridge.pollTvLogin(dc)
+            if (deviceCode?.deviceCode != dc.deviceCode) break
             if (res.isFailure) {
                 val msg = res.exceptionOrNull()?.message ?: "Sign-in failed"
-                val isFatal = msg.contains("expired", ignoreCase = true) ||
+                val isRedeemedOrInvalid = msg.contains("invalid_request", ignoreCase = true) ||
+                    msg.contains("redeemed", ignoreCase = true)
+                val isFatal = isRedeemedOrInvalid ||
+                    msg.contains("expired", ignoreCase = true) ||
                     msg.contains("cancelled", ignoreCase = true) ||
                     msg.contains("denied", ignoreCase = true) ||
                     msg.contains("failed", ignoreCase = true)
                 transientErrors += 1
                 if (isFatal || transientErrors >= 4) {
-                    errorMsg = msg
+                    errorMsg = if (isRedeemedOrInvalid) {
+                        "This code was already used or expired. Select Try Again for a new code."
+                    } else {
+                        msg
+                    }
                     deviceCode = null
                     break
                 }
@@ -186,7 +208,12 @@ fun AuthOverlay(
     }
 
     DisposableEffect(Unit) {
-        onDispose { deviceCode = null }
+        onDispose {
+            requestGen += 1
+            flowJob?.cancel()
+            flowJob = null
+            deviceCode = null
+        }
     }
 
     BackHandler {
@@ -354,9 +381,9 @@ fun AuthOverlay(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TvButton(
-                            label = "Sign In / Sign Up with Google",
+                            label = if (requestingCode) "Starting Sign-In…" else "Sign In / Sign Up with Google",
                             selected = true,
-                            onClick = { startDeviceFlow() },
+                            onClick = { startDeviceFlow(forceNew = false) },
                             modifier = Modifier.focusRequester(primaryFocus)
                         )
                         TvButton(
@@ -463,7 +490,7 @@ fun AuthOverlay(
                                     TvButton(
                                         label = "Try Again",
                                         selected = true,
-                                        onClick = { startDeviceFlow() },
+                                        onClick = { if (!requestingCode) startDeviceFlow(forceNew = true) },
                                         modifier = Modifier.focusRequester(primaryFocus)
                                     )
                                     TvButton(
@@ -474,8 +501,8 @@ fun AuthOverlay(
                                     )
                                 } else {
                                     TvButton(
-                                        label = "Get New Code",
-                                        onClick = { startDeviceFlow() }
+                                        label = if (requestingCode) "Requesting…" else "Get New Code",
+                                        onClick = { if (!requestingCode) startDeviceFlow(forceNew = true) }
                                     )
                                     TvButton(
                                         label = if (isFirstRunWelcome) "Continue as Guest" else "Cancel",

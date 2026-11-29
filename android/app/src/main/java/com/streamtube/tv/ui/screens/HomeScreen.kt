@@ -29,9 +29,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -87,7 +93,8 @@ fun HomeScreen(
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val gridState = rememberLazyGridState()
-    val firstChipFocus = remember { FocusRequester() }
+    val activeChipFocusRequester = remember { FocusRequester() }
+    val firstVideoFocusRequester = remember { FocusRequester() }
 
     fun load(chip: String, cont: String? = null, forceSpinner: Boolean = true) {
         scope.launch {
@@ -201,25 +208,30 @@ fun HomeScreen(
     val mainItems = remember(items) {
         items.filter { it.Video?.isShort != true }
     }
+    val hasVideos = mainItems.isNotEmpty()
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Cobalt Topic Chips Header + Right Utility Pills
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 28.dp, end = 28.dp, top = 16.dp, bottom = 10.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .clipToBounds()
             ) {
                 itemsIndexed(
                     items = chips,
                     key = { _, item -> item.first },
                     contentType = { _, _ -> "category_chip" }
                 ) { idx, (key, label) ->
+                    val isActiveChip = (selectedChip == key) || (idx == 0 && chips.none { it.first == selectedChip })
                     TvChip(
                         label = label,
                         selected = selectedChip == key,
@@ -241,25 +253,73 @@ fun HomeScreen(
                                 }
                             }
                         },
-                        modifier = if (idx == 0) {
-                            Modifier
-                                .focusRequester(contentFocusRequester)
-                                .focusRequester(firstChipFocus)
-                                .focusProperties { left = railFocusRequester }
-                        } else {
-                            Modifier
-                        }
+                        modifier = Modifier
+                            .then(if (isActiveChip) Modifier.focusRequester(activeChipFocusRequester) else Modifier)
+                            .then(if (!hasVideos && isActiveChip) Modifier.focusRequester(contentFocusRequester) else Modifier)
+                            .focusProperties {
+                                if (idx == 0) left = railFocusRequester
+                                down = if (hasVideos) firstVideoFocusRequester else FocusRequester.Default
+                            }
+                            .onPreviewKeyEvent { ev ->
+                                when {
+                                    ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown && hasVideos -> {
+                                        scope.launch {
+                                            runCatching { gridState.scrollToItem(0) }
+                                            kotlinx.coroutines.yield()
+                                            runCatching { firstVideoFocusRequester.requestFocus() }
+                                        }
+                                        true
+                                    }
+                                    ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft && idx == 0 -> {
+                                        runCatching { railFocusRequester.requestFocus() }
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
                     )
                 }
             }
 
             TvAccountButton(
                 authStatus = authStatus,
-                onClick = onOpenAuth
+                onClick = onOpenAuth,
+                modifier = Modifier
+                    .focusProperties {
+                        down = if (hasVideos) firstVideoFocusRequester else FocusRequester.Default
+                    }
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown && hasVideos) {
+                            scope.launch {
+                                runCatching { gridState.scrollToItem(0) }
+                                kotlinx.coroutines.yield()
+                                runCatching { firstVideoFocusRequester.requestFocus() }
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
             )
             TvButton(
                 label = if (refreshing) "Syncing…" else "Refresh",
-                onClick = { if (!refreshing) load(selectedChip, forceSpinner = false) }
+                onClick = { if (!refreshing) load(selectedChip, forceSpinner = false) },
+                modifier = Modifier
+                    .focusProperties {
+                        down = if (hasVideos) firstVideoFocusRequester else FocusRequester.Default
+                    }
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown && hasVideos) {
+                            scope.launch {
+                                runCatching { gridState.scrollToItem(0) }
+                                kotlinx.coroutines.yield()
+                                runCatching { firstVideoFocusRequester.requestFocus() }
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
             )
         }
 
@@ -268,23 +328,50 @@ fun HomeScreen(
             error != null && items.isEmpty() -> ErrorPane(error!!, onRetry = { load(selectedChip) })
             items.isEmpty() -> ErrorPane("No videos found for this feed.", onRetry = { load(selectedChip) })
             else -> {
-                val topRow = remember(mainItems) { mainItems.take(4) }
-                val remaining = remember(mainItems) { if (mainItems.size > 4) mainItems.drop(4) else emptyList() }
+                val topRow = remember(mainItems) { mainItems.take(3) }
+                val remaining = remember(mainItems) { if (mainItems.size > 3) mainItems.drop(3) else emptyList() }
 
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Adaptive(minSize = 270.dp),
-                    contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(24.dp),
+                    columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     itemsIndexed(
                         items = topRow,
                         key = { idx, item -> rawItemKey("top", idx, item) },
                         contentType = { _, item -> rawItemContentType(item) }
-                    ) { _, item ->
-                        HomeRawCard(item, progress, onPlayVideo, onOpenChannel, onOpenPlaylist)
+                    ) { idx, item ->
+                        val cardModifier = Modifier
+                            .then(
+                                if (idx == 0) {
+                                    Modifier
+                                        .focusRequester(firstVideoFocusRequester)
+                                        .focusRequester(contentFocusRequester)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .focusProperties {
+                                up = activeChipFocusRequester
+                                if (idx % 3 == 0) left = railFocusRequester
+                            }
+                            .onPreviewKeyEvent { ev ->
+                                when {
+                                    ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp -> {
+                                        runCatching { activeChipFocusRequester.requestFocus() }
+                                        true
+                                    }
+                                    ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft && idx % 3 == 0 -> {
+                                        runCatching { railFocusRequester.requestFocus() }
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                        HomeRawCard(item, progress, onPlayVideo, onOpenChannel, onOpenPlaylist, modifier = cardModifier)
                     }
 
                     if (inlineShorts.isNotEmpty() && selectedChip == "for_you") {
@@ -323,7 +410,20 @@ fun HomeScreen(
                                         ShortsCard(
                                             video = s,
                                             onClick = { onPlayVideo(s) },
-                                            modifier = if (idx == 0) Modifier.focusProperties { left = railFocusRequester } else Modifier
+                                            modifier = if (idx == 0) {
+                                                Modifier
+                                                    .focusProperties { left = railFocusRequester }
+                                                    .onPreviewKeyEvent { ev ->
+                                                        if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft) {
+                                                            runCatching { railFocusRequester.requestFocus() }
+                                                            true
+                                                        } else {
+                                                            false
+                                                        }
+                                                    }
+                                            } else {
+                                                Modifier
+                                            }
                                         )
                                     }
                                 }
@@ -335,8 +435,22 @@ fun HomeScreen(
                         items = remaining,
                         key = { idx, item -> rawItemKey("grid", idx, item) },
                         contentType = { _, item -> rawItemContentType(item) }
-                    ) { _, item ->
-                        HomeRawCard(item, progress, onPlayVideo, onOpenChannel, onOpenPlaylist)
+                    ) { idx, item ->
+                        val cardModifier = if (idx % 3 == 0) {
+                            Modifier
+                                .focusProperties { left = railFocusRequester }
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft) {
+                                        runCatching { railFocusRequester.requestFocus() }
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                        } else {
+                            Modifier
+                        }
+                        HomeRawCard(item, progress, onPlayVideo, onOpenChannel, onOpenPlaylist, modifier = cardModifier)
                     }
 
                     if (continuation != null) {
@@ -386,13 +500,15 @@ private fun HomeRawCard(
     progress: Map<String, ProgressEntryDto>,
     onPlayVideo: (VideoItemDto) -> Unit,
     onOpenChannel: (String) -> Unit,
-    onOpenPlaylist: (String) -> Unit
+    onOpenPlaylist: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     when {
         item.Video != null -> VideoCard(
             video = item.Video,
             progress = progress[item.Video.id],
-            onClick = { onPlayVideo(item.Video) }
+            onClick = { onPlayVideo(item.Video) },
+            modifier = modifier
         )
         item.Playlist != null -> VideoCard(
             video = VideoItemDto(
@@ -403,6 +519,7 @@ private fun HomeRawCard(
                 durationText = item.Playlist.videoCountText
             ),
             onClick = { onOpenPlaylist(item.Playlist.id) },
+            modifier = modifier,
             prefetchOnFocus = false
         )
         item.Channel != null -> VideoCard(
@@ -413,6 +530,7 @@ private fun HomeRawCard(
                 thumbnail = item.Channel.avatar.orEmpty()
             ),
             onClick = { onOpenChannel(item.Channel.id) },
+            modifier = modifier,
             prefetchOnFocus = false
         )
     }

@@ -47,6 +47,11 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.imageResource
@@ -103,8 +108,8 @@ sealed class Route {
     data class Playlist(val playlistId: String) : Route()
 }
 
-private val RailCollapsedWidth = 64.dp
-private val RailExpandedWidth = 236.dp
+private val RailCollapsedWidth = 72.dp
+private val RailExpandedWidth = 228.dp
 private val RailItemShape = RoundedCornerShape(24.dp)
 private val RailZeroBorder = Border(BorderStroke(0.dp, Color.Transparent))
 private const val PREFS_NAME = "streamtube_tv_prefs"
@@ -495,6 +500,103 @@ fun AppRoot() {
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
+private fun RailNavItem(
+    dest: RailDestination,
+    isSelected: Boolean,
+    expanded: Boolean,
+    labelAlpha: Float,
+    focusRequester: FocusRequester,
+    upFocus: FocusRequester,
+    downFocus: FocusRequester,
+    contentFocusRequester: FocusRequester,
+    onSelect: () -> Unit
+) {
+    var itemFocused by remember { mutableStateOf(false) }
+
+    Surface(
+        onClick = onSelect,
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester)
+            .onFocusChanged { itemFocused = it.isFocused }
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight) {
+                    runCatching { contentFocusRequester.requestFocus() }
+                    true
+                } else {
+                    false
+                }
+            }
+            .focusProperties {
+                right = contentFocusRequester
+                up = upFocus
+                down = downFocus
+            },
+        shape = ClickableSurfaceDefaults.shape(RailItemShape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            focusedContainerColor = StColors.FocusPillBg,
+            contentColor = if (isSelected) Color.White else StColors.TextSecondary,
+            focusedContentColor = StColors.FocusPillFg
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = RailZeroBorder,
+            focusedBorder = RailZeroBorder
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(24.dp)
+                    .background(
+                        color = if (!itemFocused && isSelected) StColors.YouTubeRed else Color.Transparent,
+                        shape = RoundedCornerShape(2.dp)
+                    )
+            )
+            Spacer(Modifier.width(4.dp))
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = dest.icon,
+                    contentDescription = dest.label,
+                    tint = when {
+                        itemFocused -> StColors.FocusPillFg
+                        isSelected -> Color.White
+                        else -> StColors.TextSecondary
+                    },
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            if (expanded) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = dest.label,
+                    fontSize = 14.sp,
+                    fontWeight = if (itemFocused || isSelected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = 10.dp)
+                        .graphicsLayer { alpha = labelAlpha }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
 private fun CollapsibleNavigationRail(
     selected: RailDestination?,
     expanded: Boolean,
@@ -553,7 +655,7 @@ private fun CollapsibleNavigationRail(
                 .width(railWidth)
                 .fillMaxHeight()
                 .background(if (expanded) Color.Transparent else StColors.Background)
-                .padding(horizontal = 8.dp, vertical = 20.dp)
+                .padding(horizontal = 6.dp, vertical = 20.dp)
                 .onFocusChanged { state ->
                     onExpandedChange(state.hasFocus)
                 },
@@ -571,6 +673,14 @@ private fun CollapsibleNavigationRail(
                     .fillMaxWidth()
                     .focusRequester(railAccountFocus)
                     .onFocusChanged { accFocused = it.isFocused }
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight) {
+                            runCatching { contentFocusRequester.requestFocus() }
+                            true
+                        } else {
+                            false
+                        }
+                    }
                     .focusProperties {
                         right = contentFocusRequester
                         up = railAccountFocus
@@ -590,44 +700,56 @@ private fun CollapsibleNavigationRail(
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (signedIn && avatarUrl != null) {
-                        val req = remember(avatarUrl) {
-                            ImageRequest.Builder(context)
-                                .data(avatarUrl)
-                                .size(64, 64)
-                                .precision(Precision.INEXACT)
-                                .allowHardware(true)
-                                .crossfade(120)
-                                .build()
+                    Spacer(Modifier.width(7.dp))
+                    Box(
+                        modifier = Modifier.size(48.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (signedIn && avatarUrl != null) {
+                            val req = remember(avatarUrl) {
+                                ImageRequest.Builder(context)
+                                    .data(avatarUrl)
+                                    .size(64, 64)
+                                    .precision(Precision.INEXACT)
+                                    .allowHardware(true)
+                                    .crossfade(120)
+                                    .build()
+                            }
+                            AsyncImage(
+                                model = req,
+                                contentDescription = accLabel,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = TvIcons.Account,
+                                contentDescription = accLabel,
+                                tint = if (accFocused) StColors.FocusPillFg else StColors.TextPrimary,
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
-                        AsyncImage(
-                            model = req,
-                            contentDescription = accLabel,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = TvIcons.Account,
-                            contentDescription = accLabel,
-                            tint = if (accFocused) StColors.FocusPillFg else StColors.TextPrimary,
-                            modifier = Modifier.size(24.dp)
-                        )
                     }
                     if (expanded) {
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             text = accLabel,
                             fontSize = 14.sp,
                             fontWeight = if (accFocused) FontWeight.Bold else FontWeight.SemiBold,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.graphicsLayer { alpha = labelAlpha }
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .padding(end = 10.dp)
+                                .graphicsLayer { alpha = labelAlpha }
                         )
                     }
                 }
@@ -641,146 +763,36 @@ private fun CollapsibleNavigationRail(
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
             ) {
                 middleEntries.forEachIndexed { index, dest ->
-                    val isSelected = selected == dest
-                    val req = railFocusRequesters.getValue(dest)
-                    var itemFocused by remember { mutableStateOf(false) }
-
-                    Surface(
-                        onClick = { onSelect(dest) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(req)
-                            .onFocusChanged { itemFocused = it.isFocused }
-                            .focusProperties {
-                                right = contentFocusRequester
-                                up = if (index == 0) railAccountFocus else railFocusRequesters.getValue(middleEntries[index - 1])
-                                down = if (index == middleEntries.lastIndex) {
-                                    railFocusRequesters.getValue(RailDestination.SETTINGS)
-                                } else {
-                                    railFocusRequesters.getValue(middleEntries[index + 1])
-                                }
-                            },
-                        shape = ClickableSurfaceDefaults.shape(RailItemShape),
-                        colors = ClickableSurfaceDefaults.colors(
-                            containerColor = Color.Transparent,
-                            focusedContainerColor = StColors.FocusPillBg,
-                            contentColor = if (isSelected) Color.White else StColors.TextSecondary,
-                            focusedContentColor = StColors.FocusPillFg
-                        ),
-                        border = ClickableSurfaceDefaults.border(
-                            border = RailZeroBorder,
-                            focusedBorder = RailZeroBorder
-                        ),
-                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(3.dp)
-                                    .height(18.dp)
-                                    .background(
-                                        color = when {
-                                            itemFocused -> Color.Transparent
-                                            isSelected -> StColors.YouTubeRed
-                                            else -> Color.Transparent
-                                        },
-                                        shape = RoundedCornerShape(2.dp)
-                                    )
-                            )
-                            Icon(
-                                imageVector = dest.icon,
-                                contentDescription = dest.label,
-                                tint = when {
-                                    itemFocused -> StColors.FocusPillFg
-                                    isSelected -> Color.White
-                                    else -> StColors.TextSecondary
-                                },
-                                modifier = Modifier.size(22.dp)
-                            )
-                            if (expanded) {
-                                Text(
-                                    text = dest.label,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (itemFocused || isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.graphicsLayer { alpha = labelAlpha }
-                                )
-                            }
-                        }
-                    }
+                    RailNavItem(
+                        dest = dest,
+                        isSelected = selected == dest,
+                        expanded = expanded,
+                        labelAlpha = labelAlpha,
+                        focusRequester = railFocusRequesters.getValue(dest),
+                        upFocus = if (index == 0) railAccountFocus else railFocusRequesters.getValue(middleEntries[index - 1]),
+                        downFocus = if (index == middleEntries.lastIndex) {
+                            railFocusRequesters.getValue(RailDestination.SETTINGS)
+                        } else {
+                            railFocusRequesters.getValue(middleEntries[index + 1])
+                        },
+                        contentFocusRequester = contentFocusRequester,
+                        onSelect = { onSelect(dest) }
+                    )
                 }
             }
 
             // Bottom: Brand mark + Settings pinned to bottom
-            val settingsSelected = selected == RailDestination.SETTINGS
-            val settingsReq = railFocusRequesters.getValue(RailDestination.SETTINGS)
-            var settingsFocused by remember { mutableStateOf(false) }
-
-            Surface(
-                onClick = { onSelect(RailDestination.SETTINGS) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(settingsReq)
-                    .onFocusChanged { settingsFocused = it.isFocused }
-                    .focusProperties {
-                        right = contentFocusRequester
-                        up = railFocusRequesters.getValue(middleEntries.last())
-                        down = settingsReq
-                    },
-                shape = ClickableSurfaceDefaults.shape(RailItemShape),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = Color.Transparent,
-                    focusedContainerColor = StColors.FocusPillBg,
-                    contentColor = if (settingsSelected) Color.White else StColors.TextSecondary,
-                    focusedContentColor = StColors.FocusPillFg
-                ),
-                border = ClickableSurfaceDefaults.border(
-                    border = RailZeroBorder,
-                    focusedBorder = RailZeroBorder
-                ),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(3.dp)
-                            .height(18.dp)
-                            .background(
-                                color = if (!settingsFocused && settingsSelected) StColors.YouTubeRed else Color.Transparent,
-                                shape = RoundedCornerShape(2.dp)
-                            )
-                    )
-                    Icon(
-                        imageVector = RailDestination.SETTINGS.icon,
-                        contentDescription = RailDestination.SETTINGS.label,
-                        tint = when {
-                            settingsFocused -> StColors.FocusPillFg
-                            settingsSelected -> Color.White
-                            else -> StColors.TextSecondary
-                        },
-                        modifier = Modifier.size(22.dp)
-                    )
-                    if (expanded) {
-                        Text(
-                            text = RailDestination.SETTINGS.label,
-                            fontSize = 14.sp,
-                            fontWeight = if (settingsFocused || settingsSelected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.graphicsLayer { alpha = labelAlpha }
-                        )
-                    }
-                }
-            }
+            RailNavItem(
+                dest = RailDestination.SETTINGS,
+                isSelected = selected == RailDestination.SETTINGS,
+                expanded = expanded,
+                labelAlpha = labelAlpha,
+                focusRequester = railFocusRequesters.getValue(RailDestination.SETTINGS),
+                upFocus = railFocusRequesters.getValue(middleEntries.last()),
+                downFocus = railFocusRequesters.getValue(RailDestination.SETTINGS),
+                contentFocusRequester = contentFocusRequester,
+                onSelect = { onSelect(RailDestination.SETTINGS) }
+            )
 
             if (expanded) {
                 Spacer(Modifier.height(10.dp))
@@ -805,6 +817,7 @@ private fun CollapsibleNavigationRail(
                         fontWeight = FontWeight.SemiBold,
                         color = StColors.TextSecondary,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

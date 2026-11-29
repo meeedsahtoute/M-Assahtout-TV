@@ -58,6 +58,7 @@ fun SettingsScreen(
     var settings by remember { mutableStateOf(SettingsDto()) }
     var authStatus by remember { mutableStateOf(AuthStatusDto()) }
     var deviceCode by remember { mutableStateOf<DeviceCodeDto?>(null) }
+    var requestingDeviceCode by remember { mutableStateOf(false) }
     var authMessage by remember { mutableStateOf<String?>(null) }
     var proxyInput by remember { mutableStateOf("") }
     var updateInfo by remember { mutableStateOf<UpdateCheckDto?>(null) }
@@ -187,18 +188,23 @@ fun SettingsScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (!authStatus.tvSignedIn) {
                             TvButton(
-                                label = "Sign in with Google TV Code",
+                                label = if (requestingDeviceCode) "Requesting Code…" else "Sign in with Google TV Code",
                                 selected = true,
                                 onClick = {
-                                    scope.launch {
-                                        authMessage = "Requesting code…"
-                                        NativeBridge.startTvLogin().fold(
-                                            onSuccess = {
-                                                deviceCode = it
-                                                authMessage = null
-                                            },
-                                            onFailure = { e -> authMessage = e.message }
-                                        )
+                                    if (!requestingDeviceCode) {
+                                        requestingDeviceCode = true
+                                        deviceCode = null
+                                        scope.launch {
+                                            authMessage = "Requesting code…"
+                                            NativeBridge.startTvLogin().fold(
+                                                onSuccess = {
+                                                    deviceCode = it
+                                                    authMessage = null
+                                                },
+                                                onFailure = { e -> authMessage = e.message }
+                                            )
+                                            requestingDeviceCode = false
+                                        }
                                     }
                                 }
                             )

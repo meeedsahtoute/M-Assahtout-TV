@@ -297,22 +297,27 @@ fun SubscriptionsScreen(
             }
             else -> {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 270.dp),
-                    contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(24.dp),
+                    columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     itemsIndexed(
                         items = items,
                         key = { idx, item -> "sub_${item.Video?.id ?: idx}_$idx" },
                         contentType = { _, _ -> "video_card" }
-                    ) { _, item: RawItemDto ->
+                    ) { idx, item: RawItemDto ->
                         item.Video?.let { v ->
                             VideoCard(
                                 video = v,
                                 progress = progress[v.id],
-                                onClick = { onPlayVideo(v) }
+                                onClick = { onPlayVideo(v) },
+                                modifier = if (idx % 3 == 0) {
+                                    Modifier.focusProperties { left = railFocusRequester }
+                                } else {
+                                    Modifier
+                                }
                             )
                         }
                     }
