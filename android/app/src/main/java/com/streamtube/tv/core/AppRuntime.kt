@@ -85,12 +85,12 @@ object AppRuntime {
     }
 
     fun trimMemory(level: Int) {
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
             level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
         ) {
             imageLoaderInstance?.memoryCache?.clear()
         }
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             httpClientInstance?.connectionPool?.evictAll()
         }
     }

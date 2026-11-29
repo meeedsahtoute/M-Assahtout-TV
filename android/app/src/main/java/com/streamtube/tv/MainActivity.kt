@@ -18,8 +18,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Pure cinema black (#000000) matches frame 0 of SplashScreen with zero grey flash.
         window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
-        window.statusBarColor = Color.BLACK
-        window.navigationBarColor = Color.BLACK
         WindowCompat.setDecorFitsSystemWindows(window, false)
         super.onCreate(savedInstanceState)
         hideSystemBars()

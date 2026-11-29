@@ -46,7 +46,7 @@ jobs:
         run: cargo build --release
 
       - name: Test
-        run: cargo test --release
+        run: cargo test --workspace --release
 
       - name: Get libmpv
         if: inputs.package

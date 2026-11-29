@@ -423,7 +423,10 @@ impl Mpv {
             let ev_handle = handle.clone();
             let ev_cb = events.clone();
             let t1 = std::thread::Builder::new().name("mpv-events".into()).spawn(move || {
-                let (_, f) = lib().unwrap();
+                let Ok((_, f)) = lib() else {
+                    ev_cb(MpvEvent::Shutdown);
+                    return;
+                };
                 #[cfg(windows)]
                 let (mut playing, mut has_video) = (false, false);
                 loop {
@@ -496,10 +499,10 @@ impl Mpv {
             let rc_ptr = RenderCtx(rctx);
             let t2 = std::thread::Builder::new().name("mpv-render".into()).spawn(move || {
                 let rc_ptr = rc_ptr;
-                let (_, f) = lib().unwrap();
+                let Ok((_, f)) = lib() else { return; };
                 let mut buf: Vec<Block> = Vec::new();
                 let mut last_size = (0u32, 0u32);
-                let fmt = CString::new("bgr0").unwrap();
+                let fmt = c"bgr0";
                 loop {
                     {
                         let mut w = r.wake.lock();

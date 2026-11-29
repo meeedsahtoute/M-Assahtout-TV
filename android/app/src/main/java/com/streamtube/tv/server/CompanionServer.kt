@@ -60,7 +60,7 @@ class CompanionServer(
                 .filter { it.isUp && !it.isLoopback }
                 .flatMap { it.inetAddresses.toList() }
                 .filterIsInstance<Inet4Address>()
-                .map { it.hostAddress }
+                .mapNotNull { it.hostAddress }
             addrs.firstOrNull { it.startsWith("192.168.") || it.startsWith("10.") || it.startsWith("172.") }
                 ?: addrs.firstOrNull()
         }.getOrNull()
@@ -188,12 +188,14 @@ class CompanionServer(
             val boundary = contentType.substringAfter("boundary=", "").trim().trim('"')
             if (boundary.isNotEmpty()) {
                 val parts = raw.split("--$boundary")
+                val targetName = "name=\"$field\""
                 for (part in parts) {
                     val idx = part.indexOf("\r\n\r\n")
-                    if (idx > 0) {
-                        val content = part.substring(idx + 4).removeSuffix("\r\n")
-                        if (content.isNotBlank()) return content
-                    }
+                    if (idx <= 0) continue
+                    val partHeaders = part.substring(0, idx)
+                    if (!partHeaders.contains(targetName)) continue
+                    val content = part.substring(idx + 4).removeSuffix("\r\n")
+                    if (content.isNotBlank()) return content
                 }
             }
         }

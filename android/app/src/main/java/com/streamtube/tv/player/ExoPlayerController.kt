@@ -156,6 +156,7 @@ class ExoPlayerController(context: Context) {
         captionsLang: String?,
         audioOnly: Boolean,
         highlights: List<HighlightSegmentDto> = emptyList(),
+        highlightsMode: Boolean = false,
         skipSilence: Boolean = false
     ) {
         this.currentVideoId = video.id
@@ -184,8 +185,8 @@ class ExoPlayerController(context: Context) {
                 sponsorBlockEnabled = settings.sponsorblock,
                 skipSilenceEnabled = skipSilence,
                 highlights = highlights,
-                highlightsMode = false,
-                activeHighlightIndex = 0,
+                highlightsMode = highlightsMode && highlights.isNotEmpty(),
+                activeHighlightIndex = if (highlightsMode && highlights.isNotEmpty()) it.activeHighlightIndex else 0,
                 streamSource = plan.source,
                 videoWidth = plan.width,
                 videoHeight = plan.height,

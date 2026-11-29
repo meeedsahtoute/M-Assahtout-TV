@@ -2,6 +2,8 @@ package com.streamtube.tv.ui.screens
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.graphics.Typeface
 import android.speech.RecognizerIntent
 import android.view.KeyEvent
 import android.view.LayoutInflater
@@ -66,7 +68,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -125,6 +129,7 @@ fun PlayerScreen(
     var settings by remember { mutableStateOf(SettingsDto()) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
+    var reloadNonce by remember(currentVideo.id) { mutableIntStateOf(0) }
 
     var hudVisible by remember { mutableStateOf(true) }
     var drawerOpen by remember { mutableStateOf(false) }
@@ -286,7 +291,7 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(currentVideo.id) {
+    LaunchedEffect(currentVideo.id, reloadNonce) {
         loading = true
         loadError = null
         comments = emptyList()
@@ -442,20 +447,24 @@ fun PlayerScreen(
         audioOnly: Boolean = pState.audioOnly
     ) {
         val b = bundle ?: return
-        val resumeAt = pState.positionMs / 1000.0
         scope.launch {
             NativeBridge.resolvePlayback(currentVideo.id, quality, codec, null, audioOnly).onSuccess { plan ->
+                val cur = controller.state.value
+                val resumeAt = controller.player.currentPosition.coerceAtLeast(0L) / 1000.0
                 controller.load(
                     video = currentVideo,
                     plan = plan,
                     segments = b.segments,
                     resumeSecs = resumeAt,
-                    initialSpeed = pState.speed,
+                    initialSpeed = cur.speed,
                     settings = settings,
                     selectedQuality = quality,
                     selectedCodec = codec,
                     captionsLang = captionsLang,
-                    audioOnly = audioOnly
+                    audioOnly = audioOnly,
+                    highlights = b.highlights,
+                    highlightsMode = cur.highlightsMode,
+                    skipSilence = cur.skipSilenceEnabled
                 )
             }
         }
@@ -551,7 +560,7 @@ fun PlayerScreen(
     ) {
         when {
             loading -> LoadingPane("Resolving stream & SponsorBlock…")
-            loadError != null -> ErrorPane(loadError!!, onRetry = { onPlayVideo(currentVideo, playlistId) })
+            loadError != null -> ErrorPane(loadError!!, onRetry = { reloadNonce++ })
             else -> {
                 // 1. Video Surface (or Audio-Only Cover)
                 if (pState.audioOnly) {
@@ -575,11 +584,17 @@ fun PlayerScreen(
                             (LayoutInflater.from(ctx).inflate(R.layout.exo_surface_view, null, false) as PlayerView).apply {
                                 resizeMode = pState.resizeMode
                                 player = controller.player
+                                tag = settings
+                                applyCaptionStyle(this, settings)
                             }
                         },
                         update = { pv ->
                             if (pv.player !== controller.player) pv.player = controller.player
                             if (pv.resizeMode != pState.resizeMode) pv.resizeMode = pState.resizeMode
+                            if (pv.tag != settings) {
+                                pv.tag = settings
+                                applyCaptionStyle(pv, settings)
+                            }
                         },
                         modifier = Modifier.fillMaxSize()
                     )
@@ -1424,4 +1439,50 @@ fun PlayerScreen(
             }
         }
     }
+}
+
+private fun captionArgb(rgb: Long, opacityPct: Int): Int {
+    val a = ((opacityPct.coerceIn(0, 100) * 255) / 100).coerceIn(0, 255)
+    val r = ((rgb ushr 16) and 0xFF).toInt()
+    val g = ((rgb ushr 8) and 0xFF).toInt()
+    val b = (rgb and 0xFF).toInt()
+    return AndroidColor.argb(a, r, g, b)
+}
+
+private fun applyCaptionStyle(pv: PlayerView, settings: SettingsDto) {
+    val sub = pv.subtitleView ?: return
+    val fgColor = captionArgb(settings.captionColor, settings.captionOpacity)
+    val bgColor = if (settings.captionBackground) {
+        captionArgb(settings.captionBgColor, settings.captionBgOpacity)
+    } else {
+        AndroidColor.TRANSPARENT
+    }
+    val edgeType = if (settings.captionBackground) {
+        CaptionStyleCompat.EDGE_TYPE_NONE
+    } else {
+        when (settings.captionEdge) {
+            "outline" -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+            "none" -> CaptionStyleCompat.EDGE_TYPE_NONE
+            else -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+        }
+    }
+    val typeface = when (settings.captionFont) {
+        "serif" -> Typeface.SERIF
+        "mono" -> Typeface.MONOSPACE
+        else -> Typeface.SANS_SERIF
+    }
+    val style = CaptionStyleCompat(
+        fgColor,
+        bgColor,
+        AndroidColor.TRANSPARENT,
+        edgeType,
+        AndroidColor.BLACK,
+        typeface
+    )
+    val fraction = (SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * (settings.captionSize.coerceIn(16, 96) / 40f))
+        .coerceIn(0.025f, 0.12f)
+    sub.setApplyEmbeddedStyles(false)
+    sub.setApplyEmbeddedFontSizes(false)
+    sub.setStyle(style)
+    sub.setFractionalTextSize(fraction)
 }

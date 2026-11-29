@@ -341,6 +341,46 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    Text("Captions & Subtitle Styling", color = StColors.TextSecondary, fontSize = 13.sp)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            TvButton(
+                                label = "Default CC: ${onOff(settings.captionsEnabled)}",
+                                selected = settings.captionsEnabled,
+                                onClick = { save { it.copy(captionsEnabled = !it.captionsEnabled) } }
+                            )
+                        }
+                        items(listOf(28 to "Small", 40 to "Medium", 54 to "Large", 68 to "XL")) { (sz, lbl) ->
+                            TvButton(
+                                label = "Size: $lbl",
+                                selected = settings.captionSize == sz,
+                                onClick = { save { it.copy(captionSize = sz) } }
+                            )
+                        }
+                        item {
+                            TvButton(
+                                label = "CC Box: ${onOff(settings.captionBackground)}",
+                                selected = settings.captionBackground,
+                                onClick = { save { it.copy(captionBackground = !it.captionBackground) } }
+                            )
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf("sans" to "Sans", "serif" to "Serif", "mono" to "Mono")) { (fontKey, lbl) ->
+                            TvButton(
+                                label = "Font: $lbl",
+                                selected = settings.captionFont == fontKey,
+                                onClick = { save { it.copy(captionFont = fontKey) } }
+                            )
+                        }
+                        items(listOf("outline-shadow" to "Outline+Shadow", "outline" to "Outline", "shadow" to "Shadow", "none" to "None")) { (edgeKey, lbl) ->
+                            TvButton(
+                                label = "Edge: $lbl",
+                                selected = settings.captionEdge == edgeKey,
+                                onClick = { save { it.copy(captionEdge = edgeKey) } }
+                            )
+                        }
+                    }
                 }
             }
         }
