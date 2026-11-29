@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: release-${{ github.ref_name }}
@@ -100,7 +100,7 @@ jobs:
         with:
           subject-path: "dist/*"
 
-      - name: Draft release
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -114,17 +114,16 @@ jobs:
               echo "::error::release $TAG is already published; its files can't be replaced"
               exit 1
             fi
-            # a draft written by hand keeps its notes and gets the files
+            # a draft written by hand keeps its notes, gets the files, and is published
             gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --draft=false
           else
-            gh release create "$TAG" dist/* --draft --verify-tag "${pre[@]}" \
+            gh release create "$TAG" dist/* --draft=false --verify-tag "${pre[@]}" \
               --title "M. ASSAHTOUT TV $VERSION" --generate-notes
           fi
 
           {
-            echo "### Draft release $TAG is ready"
-            echo
-            echo "Check the notes and publish it from the Releases page."
+            echo "### Release $TAG is published"
             echo
             echo '```'
             cat dist/SHA256SUMS.txt
