@@ -203,6 +203,11 @@ fun PlayerScreen(
     val lyricsListState = rememberLazyListState()
     val accent = MaterialTheme.colorScheme.primary
 
+    fun touchHud() {
+        hudVisible = true
+        lastInteraction = System.currentTimeMillis()
+    }
+
     fun toggleLyrics() {
         val next = !lyricsOpen
         lyricsOpen = next
@@ -307,11 +312,6 @@ fun PlayerScreen(
         } else {
             transcriptError = "Voice recognizer unavailable on this device"
         }
-    }
-
-    fun touchHud() {
-        hudVisible = true
-        lastInteraction = System.currentTimeMillis()
     }
 
     fun playNextVideo() {
