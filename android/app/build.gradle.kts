@@ -8,12 +8,12 @@ plugins {
 }
 
 android {
-    namespace = "com.streamtube.tv"
+    namespace = "com.assahtout.tv"
     compileSdk = 35
     base.archivesName.set("M-Assahtout-TV")
 
     defaultConfig {
-        applicationId = "com.streamtube.tv"
+        applicationId = "com.assahtout.tv"
         // minSdk 26 = Android 8.0 Oreo.
         // All shipping Google TV / Android TV devices (Chromecast 4K HD, Streamer,
         // NVIDIA Shield, Xiaomi TV Box S 2nd Gen, TCL/Hisense Google TV) run >= API 28.
@@ -43,9 +43,9 @@ android {
             val ksFile = File(ksPath)
             if (ksFile.exists()) {
                 storeFile = ksFile
-                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "streamtube123"
-                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "streamtube"
-                keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: "streamtube123"
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "assahtout123"
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "assahtout"
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: "assahtout123"
             }
         }
     }

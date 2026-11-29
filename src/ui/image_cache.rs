@@ -205,8 +205,8 @@ impl Global for Images {}
 pub fn init(cx: &mut App) -> Entity<LruImageCache> {
     let e = cx.new(|_| LruImageCache { items: HashMap::new(), gen_: 0, tick: 0 });
     cx.set_global(Images(e.clone()));
-    // STREAMTUBE_IMAGE_STATS=<file>: write what the cache holds every few seconds (diagnostics)
-    if let Some(path) = std::env::var_os("STREAMTUBE_IMAGE_STATS") {
+    // ASSAHTOUT_IMAGE_STATS=<file>: write what the cache holds every few seconds (diagnostics)
+    if let Some(path) = std::env::var_os("ASSAHTOUT_IMAGE_STATS") {
         let e2 = e.clone();
         cx.spawn(async move |cx| loop {
             cx.background_executor().timer(std::time::Duration::from_secs(4)).await;

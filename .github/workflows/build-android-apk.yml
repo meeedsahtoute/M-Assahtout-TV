@@ -75,10 +75,10 @@ jobs:
           echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
           echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
 
-      - name: Check streamtube-core (host target)
-        run: cargo check -p streamtube-core
+      - name: Check assahtout-core (host target)
+        run: cargo check -p assahtout-core
 
-      - name: Compile libstreamtube_core.so (arm64-v8a + armeabi-v7a)
+      - name: Compile libassahtout_core.so (arm64-v8a + armeabi-v7a)
         run: |
           mkdir -p android/app/src/main/jniLibs
           cargo ndk \
@@ -86,10 +86,10 @@ jobs:
             -t armeabi-v7a \
             --platform 26 \
             -o android/app/src/main/jniLibs \
-            build -p streamtube-android --release
+            build -p assahtout-android --release
           echo "── Built .so files ──"
-          ls -lh android/app/src/main/jniLibs/arm64-v8a/libstreamtube_core.so
-          ls -lh android/app/src/main/jniLibs/armeabi-v7a/libstreamtube_core.so
+          ls -lh android/app/src/main/jniLibs/arm64-v8a/libassahtout_core.so
+          ls -lh android/app/src/main/jniLibs/armeabi-v7a/libassahtout_core.so
 
       - name: Prepare release signing keystore
         run: |
@@ -100,9 +100,9 @@ jobs:
             echo "Generating self-signed keystore (CI default)"
             keytool -genkeypair -v \
               -keystore android/release.keystore \
-              -storepass "${ANDROID_KEYSTORE_PASSWORD:-streamtube123}" \
-              -keypass "${ANDROID_KEY_PASSWORD:-streamtube123}" \
-              -alias "${ANDROID_KEY_ALIAS:-streamtube}" \
+              -storepass "${ANDROID_KEYSTORE_PASSWORD:-assahtout123}" \
+              -keypass "${ANDROID_KEY_PASSWORD:-assahtout123}" \
+              -alias "${ANDROID_KEY_ALIAS:-assahtout}" \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=M. ASSAHTOUT TV, OU=AndroidTV, O=m.assahtoute, L=Internet, S=Net, C=MA"
           fi
@@ -120,9 +120,9 @@ jobs:
         working-directory: android
         env:
           ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/release.keystore
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'streamtube123' }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'streamtube' }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'streamtube123' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'assahtout123' }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'assahtout' }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'assahtout123' }}
         run: |
           gradle assembleRelease --no-daemon --stacktrace
 
@@ -136,7 +136,7 @@ jobs:
           # Verify signature and both ABI .so files are present
           "${ANDROID_SDK_ROOT}/build-tools/35.0.0/apksigner" verify --verbose dist/M-Assahtout-TV.apk
           echo "── ABI check ──"
-          unzip -l dist/M-Assahtout-TV.apk | grep libstreamtube_core
+          unzip -l dist/M-Assahtout-TV.apk | grep libassahtout_core
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           ls -lh dist/M-Assahtout-TV.apk
@@ -158,7 +158,7 @@ jobs:
           body: |
             ## M. ASSAHTOUT TV for Android TV & Google TV
 
-            Custom-built Android / Google TV streaming release powered by Kotlin, Jetpack Compose, and native `streamtube-core` Rust JNI bindings.
+            Custom-built Android / Google TV streaming release powered by Kotlin, Jetpack Compose, and native `assahtout-core` Rust JNI bindings.
 
             ### Installation
             **Via ADB:** `adb install M-Assahtout-TV.apk`

@@ -549,7 +549,7 @@ fn open_with_default(info: &crate::api::types::StreamInfo, start: Option<u64>) -
     m3u.push('\n');
     // in the app's own (private) folder: a fixed name in the shared /tmp could be a
     // symlink another user planted
-    let path = store::data_dir().join("streamtube-play.m3u");
+    let path = store::data_dir().join("m-assahtout-tv-play.m3u");
     std::fs::write(&path, m3u)?;
     open::that(&path)?;
     Ok(translate("your default player").into())

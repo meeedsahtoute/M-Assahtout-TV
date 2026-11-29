@@ -1,12 +1,12 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# StreamTube Android TV — ProGuard / R8 rules
+# M. ASSAHTOUT TV Android TV — ProGuard / R8 rules
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ── JNI Native Bridge ────────────────────────────────────────────────────────
 # The Rust cdylib calls back into these classes via JNI name-mangling.
 # If R8 renames or removes them the .so will crash with UnsatisfiedLinkError.
--keep class com.streamtube.tv.core.NativeBridge { *; }
--keep class com.streamtube.tv.core.** { *; }
+-keep class com.assahtout.tv.core.NativeBridge { *; }
+-keep class com.assahtout.tv.core.** { *; }
 
 # ── Kotlin Serialization (DTO models) ────────────────────────────────────────
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod

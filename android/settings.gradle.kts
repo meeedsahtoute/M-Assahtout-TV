@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "StreamTubeTV"
+rootProject.name = "M-Assahtout-TV"
 include(":app")

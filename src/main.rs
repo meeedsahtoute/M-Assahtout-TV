@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-pub use streamtube_core::{api, feed, highlights, import, links, locale, perf, recommend, store, transcript};
+pub use assahtout_core::{api, feed, highlights, import, links, locale, perf, recommend, store, transcript};
 
 mod assets;
 mod display;
@@ -47,7 +47,7 @@ fn main() {
     perf::mark("store");
     display::choose();
     perf::mark("display");
-    // one running app: a second launch (e.g. a clicked streamtube: link) hands over and exits
+    // one running app: a second launch (e.g. a clicked m-assahtout-tv: link) hands over and exits
     let arg = std::env::args().nth(1).unwrap_or_default();
     if !display::relaunched() && links::forward_to_running(&arg) {
         return;
@@ -70,8 +70,8 @@ fn main() {
             perf::mark("player init");
             let opts = WindowOptions {
                 // Without this the Wayland/X11 window has no identity, so docks and
-                // taskbars can't match it to streamtube.desktop (StartupWMClass).
-                app_id: Some("streamtube".into()),
+                // taskbars can't match it to m-assahtout-tv.desktop (StartupWMClass).
+                app_id: Some("m-assahtout-tv".into()),
                 window_bounds: Some(saved_window_bounds(cx)),
                 titlebar: Some(TitlebarOptions { title: Some("M. ASSAHTOUT TV".into()), appears_transparent: true, ..Default::default() }),
                 window_min_size: Some(size(px(720.), px(480.))),

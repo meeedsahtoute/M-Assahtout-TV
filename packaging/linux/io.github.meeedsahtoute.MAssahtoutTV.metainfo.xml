@@ -17,7 +17,7 @@
       <li>Local subscriptions and history stored privately on your device</li>
     </ul>
   </description>
-  <launchable type="desktop-id">streamtube.desktop</launchable>
+  <launchable type="desktop-id">m-assahtout-tv.desktop</launchable>
   <url type="homepage">https://github.com/meeedsahtoute/M-Assahtout-TV</url>
   <url type="bugtracker">https://github.com/meeedsahtoute/M-Assahtout-TV/issues</url>
   <content_rating type="oars-1.1" />

@@ -67,17 +67,17 @@
           doCheck = false;
 
           postInstall = ''
-            install -Dm644 packaging/linux/streamtube.desktop $out/share/applications/streamtube.desktop
+            install -Dm644 packaging/linux/m-assahtout-tv.desktop $out/share/applications/m-assahtout-tv.desktop
             install -Dm644 packaging/linux/io.github.meeedsahtoute.MAssahtoutTV.metainfo.xml $out/share/metainfo/io.github.meeedsahtoute.MAssahtoutTV.metainfo.xml
 
             if [ -f assets/logo.png ]; then
-              install -Dm644 assets/logo.png $out/share/icons/hicolor/256x256/apps/streamtube.png
+              install -Dm644 assets/logo.png $out/share/icons/hicolor/256x256/apps/m-assahtout-tv.png
             fi
             if [ -f assets/logo.svg ]; then
-              install -Dm644 assets/logo.svg $out/share/icons/hicolor/scalable/apps/streamtube.svg
+              install -Dm644 assets/logo.svg $out/share/icons/hicolor/scalable/apps/m-assahtout-tv.svg
             fi
 
-            wrapProgram $out/bin/streamtube \
+            wrapProgram $out/bin/m-assahtout-tv \
               --prefix LD_LIBRARY_PATH : "${pkgs.lib.makeLibraryPath runtimeLibs}" \
               --prefix PATH : "${pkgs.lib.makeBinPath [ pkgs.yt-dlp pkgs.ffmpeg-headless ]}"
           '';
@@ -87,7 +87,7 @@
             homepage = "https://github.com/meeedsahtoute/M-Assahtout-TV";
             license = licenses.mit;
             platforms = platforms.linux;
-            mainProgram = "streamtube";
+            mainProgram = "m-assahtout-tv";
           };
         };
 

@@ -1,16 +1,16 @@
 [workspace]
-members = [".", "crates/streamtube-core", "crates/streamtube-android"]
+members = [".", "crates/assahtout-core", "crates/assahtout-android"]
 resolver = "2"
 
 [package]
-name = "streamtube"
+name = "m-assahtout-tv"
 version = "1.1.2"
 edition = "2024"
 description = "M. ASSAHTOUT TV — custom desktop & Android TV streaming client written in Rust"
 license = "MIT"
 
 [dependencies]
-streamtube-core = { path = "crates/streamtube-core" }
+assahtout-core = { path = "crates/assahtout-core" }
 gpui-kit = "0.10"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }

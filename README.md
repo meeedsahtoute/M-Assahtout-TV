@@ -28,12 +28,12 @@
 ## Key Features
 
 ### Flagship Android TV & Google TV Experience
-- **Cinema-Grade 60fps Launch Intro**: Frame-accurate optical 3D splash sequence ([`SplashScreen.kt`](android/app/src/main/java/com/streamtube/tv/ui/SplashScreen.kt)) driven by `withFrameNanos`, featuring lens focus pull, 360° specular metallic rim lighting, spectrum ribbon dive-through into `Home`, and custom 48 kHz TV-mastered stereo audio ([`intro_cinema.wav`](android/app/src/main/res/raw/intro_cinema.wav)).
+- **Cinema-Grade 60fps Launch Intro**: Frame-accurate optical 3D splash sequence ([`SplashScreen.kt`](android/app/src/main/java/com/assahtout/tv/ui/SplashScreen.kt)) driven by `withFrameNanos`, featuring lens focus pull, 360° specular metallic rim lighting, spectrum ribbon dive-through into `Home`, and custom 48 kHz TV-mastered stereo audio ([`intro_cinema.wav`](android/app/src/main/res/raw/intro_cinema.wav)).
 - **100% D-Pad Remote Navigation**: Purpose-built focus handling across Home, Subscriptions, Search, Shorts, Library, Channel/Playlist screens, and Settings with zero focus traps and instant `DPAD_CENTER` / `BACK` responsiveness.
 - **4K-Ready TV Assets**: Full-bleed circular adaptive launcher icon (`mipmap-*`), 4K Leanback home banner (`tv_banner.png`), and `FilterQuality.High` sidebar emblem.
 
 ### Playback, Engine & Privacy
-- **Native Rust Core + Media3 ExoPlayer**: Separate adaptive 4K AV1 / VP9 / H.264 video and audio streams merged seamlessly via `MergingMediaSource` through `libstreamtube_core.so` (`arm64-v8a` & `armeabi-v7a`).
+- **Native Rust Core + Media3 ExoPlayer**: Separate adaptive 4K AV1 / VP9 / H.264 video and audio streams merged seamlessly via `MergingMediaSource` through `libassahtout_core.so` (`arm64-v8a` & `armeabi-v7a`).
 - **Ad-Free & Clean Viewing**: Direct stream extraction with built-in **SponsorBlock**, **DeArrow** titles/thumbnails, and **Return YouTube Dislike** integration.
 - **Local-First Persistence**: Subscriptions, watch history, resume positions, playlists, and settings stored locally in SQLite—plus an optional LAN **Companion Web Server** (`:8787` with QR code in Settings) for sending URLs or importing subscriptions/cookies from your phone.
 - **Native Desktop App**: Multi-platform Rust + GPUI desktop frontend with libmpv playback, Picture-in-Picture, multi-tab browsing, and automated installers.
@@ -70,7 +70,7 @@ Requirements:
 # 1. Build native Rust JNI libraries for ARM64 & ARMv7
 cargo ndk -t arm64-v8a -t armeabi-v7a --platform 26 \
   -o android/app/src/main/jniLibs \
-  build -p streamtube-android --release
+  build -p assahtout-android --release
 
 # 2. Build the Android TV APK
 cd android
@@ -96,15 +96,15 @@ cargo build --release
 
 ```text
 android/                      Android TV / Google TV Jetpack Compose app
-  app/src/main/java/com/streamtube/tv/
+  app/src/main/java/com/assahtout/tv/
     ui/                       SplashScreen, AppRoot, NavigationRail, Theme
     ui/screens/               Home, Search, Player, Shorts, Library, Settings
     player/                   Media3 ExoPlayerController & PlaybackService
     server/                   Phone-to-TV LAN CompanionServer (:8787)
     core/                     JNI NativeBridge & DTO models
 crates/
-  streamtube-core/            Shared Rust InnerTube, SQLite, SponsorBlock, DeArrow core
-  streamtube-android/         JNI bindings compiled to libstreamtube_core.so
+  assahtout-core/            Shared Rust InnerTube, SQLite, SponsorBlock, DeArrow core
+  assahtout-android/         JNI bindings compiled to libassahtout_core.so
 src/                          Native Rust + GPUI desktop application
 .github/workflows/            Automated Android TV APK, Desktop & Release pipelines
 ```

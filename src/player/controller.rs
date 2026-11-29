@@ -258,7 +258,7 @@ impl Player {
         if crate::store::mpv_http_proxy(&proxy) {
             opts_owned.push(("http-proxy".into(), proxy));
         }
-        if let Ok(f) = std::env::var("STREAMTUBE_MPV_LOG") {
+        if let Ok(f) = std::env::var("ASSAHTOUT_MPV_LOG") {
             opts_owned.push(("log-file".into(), f));
         }
         let refs: Vec<(&str, &str)> = opts_owned.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
