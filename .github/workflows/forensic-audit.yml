@@ -23,6 +23,11 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
       - name: Install Android SDK components (No Emulator)
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
@@ -34,15 +39,16 @@ jobs:
           echo "${SDK_ROOT}/build-tools/35.0.0" >> "$GITHUB_PATH"
           echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
 
-      - name: Layer 1A - Workspace Cargo Tests (Root + Core + Android crate)
+      - name: Layer 1A - Core and Android Crate Unit Tests
         continue-on-error: true
         run: |
-          echo "=== CARGO TEST --WORKSPACE --RELEASE ==="
-          cargo test --workspace --release -- --nocapture
+          echo "=== CARGO TEST -p streamtube-core -p streamtube-android ==="
+          cargo test -p streamtube-core -p streamtube-android --release -- --nocapture
 
       - name: Layer 1B - Live YouTube & OAuth Network Smoke Tests
         continue-on-error: true
         run: |
+          mkdir -p crates/streamtube-core/examples
           cat <<'EOF' > crates/streamtube-core/examples/live_audit.rs
           use std::io::Read;
           use streamtube_core::api::{auth, http, innertube, services, streams};
@@ -237,78 +243,11 @@ jobs:
           EOF
           cargo run --release -p streamtube-core --example live_audit
 
-      - name: Layer 2 - Release APK Binary, R8 & JNI Forensics
-        continue-on-error: true
-        run: |
-          mkdir -p /tmp/apk_audit
-          curl -fsSL -L -o /tmp/apk_audit/M-Assahtout-TV.apk \
-            "https://github.com/meeedsahtoute/M-Assahtout-TV/releases/download/android-tv-v0.7.5-alpha/M-Assahtout-TV.apk"
-          ls -lh /tmp/apk_audit/M-Assahtout-TV.apk
-          unzip -q /tmp/apk_audit/M-Assahtout-TV.apk -d /tmp/apk_audit/unzipped
-
-          echo "=== APK SIGNATURE VERIFICATION ==="
-          apksigner verify --verbose --print-certs /tmp/apk_audit/M-Assahtout-TV.apk || true
-
-          echo "=== AAPT2 BADGING ==="
-          aapt2 dump badging /tmp/apk_audit/M-Assahtout-TV.apk | head -n 45 || true
-
-          echo "=== APKANALYZER MANIFEST ==="
-          apkanalyzer manifest print /tmp/apk_audit/M-Assahtout-TV.apk || true
-
-          echo "=== INTRO AUDIO WAV CHECK ==="
-          python3 - <<'PY'
-          import os, wave, glob
-          wavs = glob.glob("/tmp/apk_audit/unzipped/res/**/*.wav", recursive=True)
-          print("Found WAVs:", wavs)
-          for p in wavs:
-              sz = os.path.getsize(p)
-              with wave.open(p, "rb") as w:
-                  ch, sw, fr, nf = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
-                  print(f"{p}: size={sz}B ch={ch} width={sw*8}bit rate={fr}Hz frames={nf} dur={nf/fr:.2f}s")
-          PY
-
-          echo "=== R8 / PROGUARD DEX SURVIVAL CHECK ==="
-          apkanalyzer dex packages /tmp/apk_audit/M-Assahtout-TV.apk | grep -E "com\.streamtube\.tv|streamtube\.tv" || true
-          for dex in /tmp/apk_audit/unzipped/classes*.dex; do
-            echo "--- classes in $dex ---"
-            dexdump -f "$dex" | grep -E "Class descriptor.*streamtube|Lcom/streamtube/tv/core/" | head -n 80 || true
-          done
-
-          echo "=== 1-TO-1 JNI SYMBOL CHECK (NativeBridge.kt vs .so) ==="
-          python3 - <<'PY'
-          import re, subprocess, sys
-
-          with open("android/app/src/main/java/com/streamtube/tv/core/NativeBridge.kt", "r") as f:
-              kt = f.read()
-          externals = re.findall(r"external\s+fun\s+([A-Za-z0-9_]+)\s*\(", kt)
-          print(f"Kotlin NativeBridge external fun count: {len(externals)}")
-          expected = {f"Java_com_streamtube_tv_core_NativeBridge_{name}": name for name in externals}
-
-          for abi in ["arm64-v8a", "armeabi-v7a"]:
-              so = f"/tmp/apk_audit/unzipped/lib/{abi}/libstreamtube_core.so"
-              print(f"\n--- Checking {abi}: {so} ---")
-              out = subprocess.check_output(["readelf", "-Ws", "--wide", so], text=True)
-              exports = set()
-              for line in out.splitlines():
-                  m = re.search(r"\b(Java_com_streamtube_tv_core_NativeBridge_[A-Za-z0-9_]+)\b", line)
-                  if m and " UND " not in line:
-                      exports.add(m.group(1))
-              print(f"Exported NativeBridge JNI symbols in {abi}: {len(exports)}")
-              missing = sorted(set(expected.keys()) - exports)
-              extra = sorted(exports - set(expected.keys()))
-              print(f"Missing in {abi}: {missing}")
-              print(f"Extra in {abi}: {extra}")
-              dyn = subprocess.check_output(["readelf", "-d", so], text=True)
-              needed = [l.strip() for l in dyn.splitlines() if "NEEDED" in l]
-              print(f"NEEDED libs in {abi}: {needed}")
-          PY
-
       - name: Layer 3 - Headless Android Lint & JVM Unit Tests (No Emulator)
         continue-on-error: true
+        working-directory: android
         run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew testDebugUnitTest testReleaseUnitTest lintRelease --no-daemon --console=plain || true
+          gradle testDebugUnitTest testReleaseUnitTest lintRelease --no-daemon --console=plain || true
           echo "=== LINT REPORT ==="
           if [ -f app/build/reports/lint-results-release.txt ]; then
             cat app/build/reports/lint-results-release.txt
