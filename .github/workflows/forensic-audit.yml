@@ -1,0 +1,319 @@
+name: Forensic QA Audit (No Emulator)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  forensic-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK components (No Emulator)
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "${SDK_ROOT}/build-tools/35.0.0" >> "$GITHUB_PATH"
+          echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+
+      - name: Layer 1A - Workspace Cargo Tests (Root + Core + Android crate)
+        continue-on-error: true
+        run: |
+          echo "=== CARGO TEST --WORKSPACE --RELEASE ==="
+          cargo test --workspace --release -- --nocapture
+
+      - name: Layer 1B - Live YouTube & OAuth Network Smoke Tests
+        continue-on-error: true
+        run: |
+          cat <<'EOF' > crates/streamtube-core/examples/live_audit.rs
+          use std::io::Read;
+          use streamtube_core::api::{auth, http, innertube, services, streams};
+          use streamtube_core::{highlights, store, transcript};
+
+          fn check_http_range(label: &str, url: &str) {
+              let agent = ureq::Agent::config_builder()
+                  .timeout_global(Some(std::time::Duration::from_secs(20)))
+                  .http_status_as_error(false)
+                  .user_agent(http::BROWSER_UA)
+                  .build()
+                  .new_agent();
+              match agent.get(url).header("Range", "bytes=0-1023").call() {
+                  Ok(mut resp) => {
+                      let status = resp.status().as_u16();
+                      let mut buf = [0u8; 1024];
+                      let n = resp.body_mut().as_reader().read(&mut buf).unwrap_or(0);
+                      println!("[RANGE] {label}: HTTP {status}, read {n} bytes");
+                  }
+                  Err(e) => println!("[RANGE] {label}: ERROR {e}"),
+              }
+          }
+
+          fn main() {
+              let tmp = std::env::temp_dir().join("streamtube_live_audit");
+              let _ = std::fs::remove_dir_all(&tmp);
+              std::fs::create_dir_all(&tmp).unwrap();
+              unsafe { std::env::set_var("STREAMTUBE_DATA_DIR", &tmp); }
+              store::init();
+
+              println!("=== 1. OAUTH TV DEVICE FLOW ===");
+              match auth::start_login() {
+                  Ok(dc) => println!(
+                      "[PASS] start_login: user_code={} url={} interval={} expires_in={} dc_len={}",
+                      dc.user_code, dc.verification_url, dc.interval, dc.expires_in, dc.device_code.len()
+                  ),
+                  Err(e) => println!("[FAIL] start_login: {e:#}"),
+              }
+
+              println!("=== 2. EXPLORE / HOME CATEGORIES ===");
+              for (name, cid) in [("Music", innertube::EXPLORE[0].1), ("Gaming", innertube::EXPLORE[1].1), ("News", innertube::EXPLORE[2].1)] {
+                  match innertube::explore(cid) {
+                      Ok(page) => {
+                          let vids: Vec<_> = page.items.iter().filter_map(|i| i.as_video()).collect();
+                          if let Some(first) = vids.first() {
+                              println!("[PASS] explore({name}): items={} videos={} first=({}, {:?}, thumb={})",
+                                  page.items.len(), vids.len(), first.id, first.title, !first.thumbnail.is_empty());
+                          } else {
+                              println!("[WARN] explore({name}): 0 videos (total items={})", page.items.len());
+                          }
+                      }
+                      Err(e) => println!("[FAIL] explore({name}): {e:#}"),
+                  }
+              }
+
+              println!("=== 3. SEARCH & SUGGESTIONS ===");
+              match innertube::suggestions("rust programming") {
+                  Ok(s) => println!("[PASS] suggestions: count={} sample={:?}", s.len(), s.iter().take(4).collect::<Vec<_>>()),
+                  Err(e) => println!("[FAIL] suggestions: {e:#}"),
+              }
+              match innertube::search("rust programming", &innertube::SearchFilter::default()) {
+                  Ok(p) => {
+                      let vids: Vec<_> = p.items.iter().filter_map(|i| i.as_video()).collect();
+                      println!("[PASS] search: items={} videos={} cont={}", p.items.len(), vids.len(), p.continuation.is_some());
+                  }
+                  Err(e) => println!("[FAIL] search: {e:#}"),
+              }
+
+              println!("=== 4. STREAMS & REAL HTTP BYTE CHECK ===");
+              let mut first_captions = Vec::new();
+              let mut first_len = 0u64;
+              for vid in ["eIho2S0ZahI", "dQw4w9WgXcQ"] {
+                  match streams::get_streams(vid) {
+                      Ok(info) => {
+                          println!(
+                              "[PASS] get_streams({vid}): source={} title={:?} len={}s hls={} video={} audio={} muxed={} captions={} sb={}",
+                              info.source, info.title, info.length_secs, info.hls_url.is_some(),
+                              info.video.len(), info.audio.len(), info.muxed.len(), info.captions.len(), info.storyboard.is_some()
+                          );
+                          if first_captions.is_empty() && !info.captions.is_empty() {
+                              first_captions = info.captions.clone();
+                              first_len = info.length_secs;
+                          }
+                          if let Some(hls) = &info.hls_url {
+                              let agent = ureq::Agent::config_builder()
+                                  .timeout_global(Some(std::time::Duration::from_secs(20)))
+                                  .http_status_as_error(false)
+                                  .user_agent(http::BROWSER_UA)
+                                  .build()
+                                  .new_agent();
+                              match agent.get(hls).call() {
+                                  Ok(mut resp) => {
+                                      let st = resp.status().as_u16();
+                                      let body = resp.body_mut().read_to_string().unwrap_or_default();
+                                      let sub_pl = body.lines().find(|l| !l.trim().is_empty() && !l.starts_with('#'));
+                                      println!("[HLS] master HTTP {st}, bytes={}, first_variant={:?}", body.len(), sub_pl.map(|s| &s[..s.len().min(80)]));
+                                      if let Some(vurl) = sub_pl {
+                                          if let Ok(mut vr) = agent.get(vurl).call() {
+                                              let vst = vr.status().as_u16();
+                                              let vbody = vr.body_mut().read_to_string().unwrap_or_default();
+                                              let seg = vbody.lines().find(|l| !l.trim().is_empty() && !l.starts_with('#'));
+                                              println!("[HLS] media HTTP {vst}, bytes={}, first_seg={:?}", vbody.len(), seg.map(|s| &s[..s.len().min(80)]));
+                                              if let Some(surl) = seg {
+                                                  check_http_range(&format!("{vid} hls_seg"), surl);
+                                              }
+                                          }
+                                      }
+                                  }
+                                  Err(e) => println!("[HLS] master fetch ERROR: {e}"),
+                              }
+                          }
+                          let (v, a) = streams::pick_formats(&info, 1080, "vp9", None);
+                          if let Some(vf) = v {
+                              println!("[PICK] {vid} video={} {} {}", vf.quality_label, vf.codecs, if info.hls_only { "(HLS variant)" } else { "" });
+                              if !info.hls_only && !vf.url.contains(".m3u8") {
+                                  check_http_range(&format!("{vid} video"), &vf.url);
+                              }
+                          }
+                          if let Some(af) = a {
+                              println!("[PICK] {vid} audio={} {} {}", af.quality_label, af.codecs, af.bitrate);
+                              if !af.url.contains(".m3u8") {
+                                  check_http_range(&format!("{vid} audio"), &af.url);
+                              }
+                          }
+                      }
+                      Err(e) => println!("[FAIL] get_streams({vid}): {e:#}"),
+                  }
+              }
+
+              println!("=== 5. WATCH_NEXT, CHAPTERS, HEATMAP, COMMENTS, HIGHLIGHTS ===");
+              match innertube::watch_next("eIho2S0ZahI", None) {
+                  Ok(w) => {
+                      println!(
+                          "[PASS] watch_next(eIho2S0ZahI): title={:?} chapters={} heatmap={} related={} comments_tok={}",
+                          w.title, w.chapters.len(), w.heatmap.len(), w.related.len(), w.comments_token.is_some()
+                      );
+                      let hl = highlights::extract_highlights(&w.heatmap, &w.chapters, first_len as f64);
+                      println!("[PASS] highlights: count={}", hl.len());
+                      if let Some(tok) = w.comments_token.as_deref() {
+                          match innertube::comments(tok) {
+                              Ok(cp) => println!("[PASS] comments: count={} total={:?}", cp.comments.len(), cp.total_text),
+                              Err(e) => println!("[FAIL] comments: {e:#}"),
+                          }
+                      }
+                  }
+                  Err(e) => println!("[FAIL] watch_next: {e:#}"),
+              }
+
+              println!("=== 6. TRANSCRIPT ===");
+              if first_captions.is_empty() {
+                  println!("[WARN] No captions captured from stream tests");
+              } else {
+                  match transcript::fetch_transcript(&first_captions, "en") {
+                      Ok(idx) => {
+                          let hits = transcript::search_segments(&idx.segments, "the", 5);
+                          println!(
+                              "[PASS] transcript: lang={} auto={} segs={} chips={:?} hits_for_the={}",
+                              idx.language, idx.is_auto, idx.segments.len(), idx.chips, hits.len()
+                          );
+                      }
+                      Err(e) => println!("[FAIL] transcript: {e:#}"),
+                  }
+              }
+
+              println!("=== 7. SHORTS, CHANNEL, PLAYLIST ===");
+              match innertube::shorts_feed(None, None) {
+                  Ok((items, cont)) => println!("[PASS] shorts_feed: count={} cont={} first={:?}",
+                      items.len(), cont.is_some(), items.first().map(|v| (&v.id, &v.title))),
+                  Err(e) => println!("[FAIL] shorts_feed: {e:#}"),
+              }
+              match innertube::channel("UCsBjURrPoezykLs9EqgamOA", None) {
+                  Ok(c) => println!("[PASS] channel: name={:?} tabs={} items={}", c.info.name, c.tabs.len(), c.page.items.len()),
+                  Err(e) => println!("[FAIL] channel: {e:#}"),
+              }
+              match innertube::playlist("PLBCF2DAC6FFB574DE") {
+                  Ok(pl) => println!("[PASS] playlist: title={:?} videos={}", pl.info.title, pl.videos.len()),
+                  Err(e) => println!("[FAIL] playlist: {e:#}"),
+              }
+
+              println!("=== 8. SPONSORBLOCK, DEARROW, RYD ===");
+              match services::sponsor_segments("eIho2S0ZahI", "https://sponsor.ajay.app", &["sponsor".into(), "selfpromo".into(), "interaction".into()]) {
+                  Ok(segs) => println!("[PASS] sponsorblock: segments={}", segs.len()),
+                  Err(e) => println!("[FAIL] sponsorblock: {e:#}"),
+              }
+              let da = services::dearrow_branding("eIho2S0ZahI");
+              println!("[INFO] dearrow: present={}", da.is_some());
+              match services::ryd_votes("eIho2S0ZahI") {
+                  Ok(v) => println!("[PASS] ryd_votes: likes={} dislikes={}", v.likes, v.dislikes),
+                  Err(e) => println!("[FAIL] ryd_votes: {e:#}"),
+              }
+          }
+          EOF
+          cargo run --release -p streamtube-core --example live_audit
+
+      - name: Layer 2 - Release APK Binary, R8 & JNI Forensics
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/apk_audit
+          curl -fsSL -L -o /tmp/apk_audit/M-Assahtout-TV.apk \
+            "https://github.com/meeedsahtoute/M-Assahtout-TV/releases/download/android-tv-v0.7.5-alpha/M-Assahtout-TV.apk"
+          ls -lh /tmp/apk_audit/M-Assahtout-TV.apk
+          unzip -q /tmp/apk_audit/M-Assahtout-TV.apk -d /tmp/apk_audit/unzipped
+
+          echo "=== APK SIGNATURE VERIFICATION ==="
+          apksigner verify --verbose --print-certs /tmp/apk_audit/M-Assahtout-TV.apk || true
+
+          echo "=== AAPT2 BADGING ==="
+          aapt2 dump badging /tmp/apk_audit/M-Assahtout-TV.apk | head -n 45 || true
+
+          echo "=== APKANALYZER MANIFEST ==="
+          apkanalyzer manifest print /tmp/apk_audit/M-Assahtout-TV.apk || true
+
+          echo "=== INTRO AUDIO WAV CHECK ==="
+          python3 - <<'PY'
+          import os, wave, glob
+          wavs = glob.glob("/tmp/apk_audit/unzipped/res/**/*.wav", recursive=True)
+          print("Found WAVs:", wavs)
+          for p in wavs:
+              sz = os.path.getsize(p)
+              with wave.open(p, "rb") as w:
+                  ch, sw, fr, nf = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
+                  print(f"{p}: size={sz}B ch={ch} width={sw*8}bit rate={fr}Hz frames={nf} dur={nf/fr:.2f}s")
+          PY
+
+          echo "=== R8 / PROGUARD DEX SURVIVAL CHECK ==="
+          apkanalyzer dex packages /tmp/apk_audit/M-Assahtout-TV.apk | grep -E "com\.streamtube\.tv|streamtube\.tv" || true
+          for dex in /tmp/apk_audit/unzipped/classes*.dex; do
+            echo "--- classes in $dex ---"
+            dexdump -f "$dex" | grep -E "Class descriptor.*streamtube|Lcom/streamtube/tv/core/" | head -n 80 || true
+          done
+
+          echo "=== 1-TO-1 JNI SYMBOL CHECK (NativeBridge.kt vs .so) ==="
+          python3 - <<'PY'
+          import re, subprocess, sys
+
+          with open("android/app/src/main/java/com/streamtube/tv/core/NativeBridge.kt", "r") as f:
+              kt = f.read()
+          externals = re.findall(r"external\s+fun\s+([A-Za-z0-9_]+)\s*\(", kt)
+          print(f"Kotlin NativeBridge external fun count: {len(externals)}")
+          expected = {f"Java_com_streamtube_tv_core_NativeBridge_{name}": name for name in externals}
+
+          for abi in ["arm64-v8a", "armeabi-v7a"]:
+              so = f"/tmp/apk_audit/unzipped/lib/{abi}/libstreamtube_core.so"
+              print(f"\n--- Checking {abi}: {so} ---")
+              out = subprocess.check_output(["readelf", "-Ws", "--wide", so], text=True)
+              exports = set()
+              for line in out.splitlines():
+                  m = re.search(r"\b(Java_com_streamtube_tv_core_NativeBridge_[A-Za-z0-9_]+)\b", line)
+                  if m and " UND " not in line:
+                      exports.add(m.group(1))
+              print(f"Exported NativeBridge JNI symbols in {abi}: {len(exports)}")
+              missing = sorted(set(expected.keys()) - exports)
+              extra = sorted(exports - set(expected.keys()))
+              print(f"Missing in {abi}: {missing}")
+              print(f"Extra in {abi}: {extra}")
+              dyn = subprocess.check_output(["readelf", "-d", so], text=True)
+              needed = [l.strip() for l in dyn.splitlines() if "NEEDED" in l]
+              print(f"NEEDED libs in {abi}: {needed}")
+          PY
+
+      - name: Layer 3 - Headless Android Lint & JVM Unit Tests (No Emulator)
+        continue-on-error: true
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest testReleaseUnitTest lintRelease --no-daemon --console=plain || true
+          echo "=== LINT REPORT ==="
+          if [ -f app/build/reports/lint-results-release.txt ]; then
+            cat app/build/reports/lint-results-release.txt
+          elif [ -f app/build/reports/lint-results-release.xml ]; then
+            cat app/build/reports/lint-results-release.xml
+          else
+            find app/build/reports -maxdepth 3 || true
+          fi
