@@ -1452,7 +1452,7 @@ impl Player {
 
     pub fn screenshot(&mut self, cx: &mut Context<Self>) {
         if let Some(m) = &self.mpv {
-            let dir = dirs::picture_dir().unwrap_or_else(std::env::temp_dir).join("Stream Tube");
+            let dir = dirs::picture_dir().unwrap_or_else(std::env::temp_dir).join("M-Assahtout-TV");
             let _ = std::fs::create_dir_all(&dir);
             let name = format!(
                 "{}-{}.png",

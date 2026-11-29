@@ -462,7 +462,7 @@ pub fn detect_player() -> Option<(&'static str, String)> {
 
 /// Resolves the streams and starts a player on them. The streams are served by the
 /// app's local proxy (YouTube refuses the open-ended requests media players make),
-/// so playback keeps working only while Stream Tube is open.
+/// so playback keeps working only while M. ASSAHTOUT TV is open.
 fn launch_external(id: &str, time: f64, custom: &str) -> anyhow::Result<String> {
     let info = streams::get_streams(id)?;
     let s = store::settings_snapshot();

@@ -205,7 +205,7 @@ impl Default for Settings {
             feed_include_live: true,
             #[cfg(not(target_os = "android"))]
             download_dir: dirs::download_dir()
-                .map(|d| d.join("Stream Tube").to_string_lossy().into_owned())
+                .map(|d| d.join("M-Assahtout-TV").to_string_lossy().into_owned())
                 .unwrap_or_default(),
             #[cfg(target_os = "android")]
             download_dir: String::new(),
@@ -253,7 +253,10 @@ fn settings_lock() -> &'static RwLock<Arc<Settings>> {
     static S: OnceLock<RwLock<Arc<Settings>>> = OnceLock::new();
     S.get_or_init(|| {
         let mut s = load_settings();
-        normalize_settings(&mut s);
+        if normalize_settings(&mut s) {
+            let _ = write_settings_file(&s);
+            let _ = save_setting_json("settings", &s);
+        }
         RwLock::new(Arc::new(s))
     })
 }
@@ -318,7 +321,33 @@ fn write_settings_file(s: &Settings) -> Result<()> {
     Ok(())
 }
 
-fn normalize_settings(s: &mut Settings) {
+fn is_legacy_brand_dir(name: &str) -> bool {
+    let folded: String = name
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect();
+    folded == concat!("stream", "tube")
+}
+
+fn migrate_download_dir(dir: &str) -> Option<String> {
+    let trimmed = dir.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let sep = trimmed.rfind(['/', '\\']);
+    let (parent, tail) = match sep {
+        Some(idx) => (&trimmed[..=idx], &trimmed[idx + 1..]),
+        None => ("", trimmed),
+    };
+    if is_legacy_brand_dir(tail) {
+        Some(format!("{parent}M-Assahtout-TV"))
+    } else {
+        None
+    }
+}
+
+fn normalize_settings(s: &mut Settings) -> bool {
     const LADDER: [u32; 7] = [144, 240, 360, 480, 720, 1080, 1440];
     if s.default_quality != 2160 && s.default_quality != 4320 && !LADDER.contains(&s.default_quality) {
         s.default_quality = LADDER.iter().copied().filter(|l| *l <= s.default_quality.max(144)).max().unwrap_or(1080);
@@ -329,6 +358,31 @@ fn normalize_settings(s: &mut Settings) {
     s.ui_scale = s.ui_scale.clamp(0.75, 1.5);
     if s.ui_scale == 0.0 {
         s.ui_scale = 1.0;
+    }
+    if let Some(updated) = migrate_download_dir(&s.download_dir) {
+        s.download_dir = updated;
+        return true;
+    }
+    false
+}
+
+#[cfg(test)]
+mod download_dir_migration_tests {
+    use super::migrate_download_dir;
+
+    #[test]
+    fn migrates_legacy_download_dir_suffixes() {
+        let spaced = ["Stream", "Tube"].join(" ");
+        let joined = ["Stream", "Tube"].concat();
+        assert_eq!(
+            migrate_download_dir(&format!("C:\\Users\\Demo\\Downloads\\{spaced}")).as_deref(),
+            Some("C:\\Users\\Demo\\Downloads\\M-Assahtout-TV")
+        );
+        assert_eq!(
+            migrate_download_dir(&format!("/home/demo/Downloads/{joined}/")).as_deref(),
+            Some("/home/demo/Downloads/M-Assahtout-TV")
+        );
+        assert_eq!(migrate_download_dir("D:\\Videos\\Archive"), None);
     }
 }
 

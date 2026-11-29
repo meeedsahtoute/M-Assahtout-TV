@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "m-assahtout-tv"
-version = "1.1.4"
+version = "1.1.5"
 edition = "2024"
 description = "M. ASSAHTOUT TV — custom desktop & Android TV streaming client written in Rust"
 license = "MIT"

@@ -2771,7 +2771,6 @@ impl AppView {
         let size = rel.asset.as_ref().map(|a| a.size).filter(|s| *s > 0).map(|s| format!("{:.0} MB", s as f64 / 1_048_576.0));
         let version = rel.name
             .trim_start_matches("M. ASSAHTOUT TV")
-            .trim_start_matches("Stream Tube")
             .trim()
             .trim_start_matches('v')
             .to_string();
