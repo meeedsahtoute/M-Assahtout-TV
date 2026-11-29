@@ -1157,8 +1157,26 @@ impl SettingsPage {
     fn about(&self, cx: &mut Context<Self>) -> Div {
         let s = store::settings_snapshot();
         let mpv = crate::player::mpv::available();
+        let p = pal(cx);
         card(cx)
             .child(row("M. ASSAHTOUT TV", &tf!("Version {0}", env!("CARGO_PKG_VERSION")), div(), cx))
+            .child(row_text("Developer", "Mohammed Assahtout (m.assahtoute)", div(), cx))
+            .child(
+                div()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .my_1()
+                    .rounded_lg()
+                    .bg(p.bg)
+                    .border_1()
+                    .border_color(p.border)
+                    .text_center()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(0xE6DFD3))
+                    .child("نسألكم الدعاء لي ولوالديَّ بالمغفرة وحفظهما من كل سوء"),
+            )
             .child(row("Video engine", if mpv { "libmpv" } else if cfg!(windows) { "libmpv-2.dll not found" } else { "libmpv not found (install the libmpv package)" }, div(), cx))
             .child(row("yt-dlp", self.ytdlp_version.as_deref().unwrap_or("not installed"), div(), cx))
             .child({

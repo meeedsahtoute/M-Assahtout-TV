@@ -557,13 +557,25 @@ pub fn render_splash(splash: &SplashState, window: &Window) -> AnyElement {
         }
 
         if sub_alpha > 0.01 {
-            col = col.child(div().mt(px(9.0 * ui_scale)).opacity(sub_alpha).child(tracked_text(
-                "TV EDITION",
-                sub_font,
-                FontWeight::MEDIUM,
-                ca(0xA8A8B3, sub_alpha),
-                sub_gap,
-            )));
+            col = col
+                .child(div().mt(px(9.0 * ui_scale)).opacity(sub_alpha).child(tracked_text(
+                    "TV EDITION",
+                    sub_font,
+                    FontWeight::MEDIUM,
+                    ca(0xA8A8B3, sub_alpha),
+                    sub_gap,
+                )))
+                .child(
+                    div()
+                        .mt(px(14.0 * ui_scale))
+                        .px(px(32.0))
+                        .max_w(px(640.0 * ui_scale))
+                        .text_center()
+                        .text_size(px((15.0 * ui_scale).clamp(13.0, 18.0)))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(ca(0xE6DFD3, 0.85 * sub_alpha))
+                        .child("نسألكم الدعاء لي ولوالديَّ بالمغفرة وحفظهما من كل سوء"),
+                );
         }
 
         root = root.child(col);
