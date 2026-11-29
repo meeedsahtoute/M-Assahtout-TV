@@ -48,11 +48,17 @@ jobs:
       - name: Test
         run: cargo test --workspace --release
 
-      - name: Upload streamtube.exe artifact
+      - name: Stage M-Assahtout-TV.exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/streamtube.exe dist/M-Assahtout-TV.exe
+
+      - name: Upload M-Assahtout-TV.exe artifact
         uses: actions/upload-artifact@v4
         with:
-          name: streamtube-windows-x64-exe
-          path: target/release/streamtube.exe
+          name: M-Assahtout-TV-windows-x64-exe
+          path: dist/M-Assahtout-TV.exe
           if-no-files-found: error
 
       - name: Get libmpv
@@ -109,7 +115,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
 
           # zip: the app and libmpv, to run without installing
-          $name = "StreamTube-$version-windows-x64"
+          $name = "M-Assahtout-TV-$version-windows-x64"
           New-Item -ItemType Directory -Force "dist/$name" | Out-Null
           Copy-Item target/release/streamtube.exe, third_party/mpv/libmpv-2.dll, README.md "dist/$name/"
           New-Item -ItemType Directory -Force "dist/$name/vulkan" | Out-Null

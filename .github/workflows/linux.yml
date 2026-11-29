@@ -40,7 +40,7 @@ jobs:
         id: pkg
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          name="StreamTube-${version}-linux-x86_64"
+          name="M-Assahtout-TV-${version}-linux-x86_64"
           mkdir -p "dist/$name"
           cp target/release/streamtube "dist/$name/"
           strip "dist/$name/streamtube"
@@ -97,10 +97,10 @@ jobs:
           # GitHub turns "~" in asset names into "."; the file names use the plain
           # version, the package metadata keeps "~" so upgrades sort correctly
           deb_src=$(ls dist/*.deb | head -n 1)
-          deb_dst="dist/streamtube_${version}_amd64.deb"
+          deb_dst="dist/m-assahtout-tv_${version}_amd64.deb"
           [ "$deb_src" = "$deb_dst" ] || mv "$deb_src" "$deb_dst"
           rpm_src=$(ls dist/*.rpm | head -n 1)
-          rpm_dst="dist/streamtube-${version}.x86_64.rpm"
+          rpm_dst="dist/m-assahtout-tv-${version}.x86_64.rpm"
           [ "$rpm_src" = "$rpm_dst" ] || mv "$rpm_src" "$rpm_dst"
           ls -l dist
           deb=$(ls dist/*.deb); rpm=$(ls dist/*.rpm)
@@ -118,7 +118,7 @@ jobs:
           # plays video on any distribution without installing anything
           sudo apt-get install -y --no-install-recommends libmpv1 file desktop-file-utils appstream
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          out="dist/StreamTube-${version}-x86_64.AppImage"
+          out="dist/M-Assahtout-TV-${version}-x86_64.AppImage"
           wget -q -O linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           chmod +x linuxdeploy
 
