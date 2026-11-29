@@ -398,15 +398,16 @@ pub fn search_segments(
     let mut scored: Vec<(usize, TranscriptSearchHit)> = Vec::new();
     for (idx, seg) in segments.iter().enumerate() {
         let text_l = seg.text.to_lowercase();
-        let next_l = segments
-            .get(idx + 1)
-            .map(|n| format!("{text_l} {}", n.text.to_lowercase()));
+        let boundary_match = segments.get(idx + 1).is_some_and(|n| {
+            let next_text_l = n.text.to_lowercase();
+            !next_text_l.contains(&q) && format!("{text_l} {next_text_l}").contains(&q)
+        });
 
         let score = if text_l.contains(&q) {
             100
         } else if tokens.len() > 1 && tokens.iter().all(|t| text_l.contains(t)) {
             75
-        } else if next_l.as_ref().is_some_and(|comb| comb.contains(&q)) {
+        } else if boundary_match {
             60
         } else {
             0
