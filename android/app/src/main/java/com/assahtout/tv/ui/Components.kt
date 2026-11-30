@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
@@ -413,6 +414,417 @@ fun TvTextField(
             }
         }
     )
+}
+
+/**
+ * Cobalt 16:9 Landscape Video Card (exact 260.dp x 146.dp thumbnail for 1080p TV xhdpi):
+ * - 3.dp solid #FFFFFF focus border + 1.04x GPU scale applied STRICTLY to the thumbnail Box
+ * - Never wraps text lines below in a focus border
+ * - Explicit Coil 520x292 RGB_565 downscaling + 400ms speculative stream prefetch
+ */
+@Composable
+fun TvLandscapeVideoCard(
+    video: VideoItemDto,
+    progress: ProgressEntryDto? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    prefetchOnFocus: Boolean = true,
+    showBadgePills: Boolean = true
+) {
+    val context = LocalContext.current
+    var focused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(focused, video.id, prefetchOnFocus) {
+        if (focused && prefetchOnFocus && video.id.length == 11) {
+            delay(400L)
+            NativeBridge.prefetchVideoAsync(video.id)
+        }
+    }
+
+    val thumbScale by animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = tween(durationMillis = 110),
+        label = "cobalt_landscape_thumb_scale"
+    )
+    val resumeFraction = remember(progress) {
+        if (progress != null && progress.duration > 0.0) {
+            (progress.progress / progress.duration).toFloat().coerceIn(0f, 1f)
+        } else 0f
+    }
+    val thumbUrl = video.compactThumbnail?.takeIf { it.isNotBlank() } ?: video.thumbnail
+    val thumbReq = remember(thumbUrl) {
+        ImageRequest.Builder(context)
+            .data(thumbUrl)
+            .size(520, 292)
+            .precision(Precision.INEXACT)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .allowRgb565(true)
+            .crossfade(100)
+            .build()
+    }
+    val badgeHints = remember(video.title, video.descriptionSnippet, showBadgePills) {
+        if (!showBadgePills) emptyList() else extractQualityBadgeHints(video.title, video.descriptionSnippet)
+    }
+    val statsLine = remember(video.viewsText, video.publishedText) {
+        listOfNotNull(
+            video.viewsText?.takeIf { it.isNotBlank() },
+            video.publishedText?.takeIf { it.isNotBlank() }
+        ).joinToString(" • ")
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .width(260.dp)
+            .zIndex(if (focused) 2f else 0f)
+            .onFocusChanged { focused = it.isFocused }
+            .onKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown &&
+                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+                ) {
+                    onClick()
+                    true
+                } else {
+                    false
+                }
+            },
+        shape = ClickableSurfaceDefaults.shape(ThumbShape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            focusedContainerColor = Color.Transparent,
+            contentColor = Color(0xFFEAEAEA),
+            focusedContentColor = Color.White
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = ZeroBorder,
+            focusedBorder = ZeroBorder
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Focus ring + scale live strictly on the 260.dp x 146.dp thumbnail Box
+            Box(
+                modifier = Modifier
+                    .width(260.dp)
+                    .height(146.dp)
+                    .zIndex(if (focused) 2f else 0f)
+                    .graphicsLayer {
+                        scaleX = thumbScale
+                        scaleY = thumbScale
+                    }
+                    .then(
+                        if (focused) Modifier.border(3.dp, Color.White, ThumbShape)
+                        else Modifier
+                    )
+                    .clip(ThumbShape)
+                    .background(Color(0xFF1E1E1E))
+            ) {
+                AsyncImage(
+                    model = thumbReq,
+                    contentDescription = video.title,
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.Low,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (video.isLive) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                            .background(Color(0xFFCC0000), BadgeShape)
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    ) {
+                        Text("LIVE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else if (!video.durationText.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                            .background(Color(0xCC000000), BadgeShape)
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = video.durationText,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                if (resumeFraction > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(Color(0x66FFFFFF))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(resumeFraction)
+                                .height(3.dp)
+                                .background(StColors.YouTubeRed)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                text = video.title.ifBlank { video.id },
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 18.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                color = if (focused) Color.White else Color(0xFFEAEAEA)
+            )
+            if (video.channelName.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = video.channelName,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = Color(0xFFAAAAAA)
+                )
+            }
+            if (badgeHints.isNotEmpty() || statsLine.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    for (pill in badgeHints) {
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFF272727), RoundedCornerShape(3.dp))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = pill,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFCCCCCC),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (statsLine.isNotBlank()) {
+                        Text(
+                            text = statsLine,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = Color(0xFFAAAAAA)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Cobalt 1:1 Square Music / Quick-Pick Card (exact 156.dp x 156.dp thumbnail):
+ * - 3.dp solid #FFFFFF focus border + 1.04x GPU scale applied STRICTLY to the thumbnail Box
+ * - Explicit Coil 312x312 RGB_565 downscaling
+ */
+@Composable
+fun TvSquareMediaCard(
+    video: VideoItemDto,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    prefetchOnFocus: Boolean = true
+) {
+    val context = LocalContext.current
+    var focused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(focused, video.id, prefetchOnFocus) {
+        if (focused && prefetchOnFocus && video.id.length == 11) {
+            delay(400L)
+            NativeBridge.prefetchVideoAsync(video.id)
+        }
+    }
+
+    val thumbScale by animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = tween(durationMillis = 110),
+        label = "cobalt_square_thumb_scale"
+    )
+    val thumbUrl = video.compactThumbnail?.takeIf { it.isNotBlank() } ?: video.thumbnail
+    val thumbReq = remember(thumbUrl) {
+        ImageRequest.Builder(context)
+            .data(thumbUrl)
+            .size(312, 312)
+            .precision(Precision.INEXACT)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .allowRgb565(true)
+            .crossfade(100)
+            .build()
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .width(156.dp)
+            .zIndex(if (focused) 2f else 0f)
+            .onFocusChanged { focused = it.isFocused }
+            .onKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown &&
+                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+                ) {
+                    onClick()
+                    true
+                } else {
+                    false
+                }
+            },
+        shape = ClickableSurfaceDefaults.shape(ThumbShape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            focusedContainerColor = Color.Transparent,
+            contentColor = Color(0xFFEAEAEA),
+            focusedContentColor = Color.White
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = ZeroBorder,
+            focusedBorder = ZeroBorder
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .size(156.dp)
+                    .zIndex(if (focused) 2f else 0f)
+                    .graphicsLayer {
+                        scaleX = thumbScale
+                        scaleY = thumbScale
+                    }
+                    .then(
+                        if (focused) Modifier.border(3.dp, Color.White, ThumbShape)
+                        else Modifier
+                    )
+                    .clip(ThumbShape)
+                    .background(Color(0xFF1E1E1E))
+            ) {
+                AsyncImage(
+                    model = thumbReq,
+                    contentDescription = video.title,
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.Low,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (!video.durationText.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                            .background(Color(0xCC000000), BadgeShape)
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = video.durationText,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                text = video.title.ifBlank { video.id },
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 18.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                color = if (focused) Color.White else Color(0xFFEAEAEA)
+            )
+            if (video.channelName.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = video.channelName,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = Color(0xFFAAAAAA)
+                )
+            }
+        }
+    }
+}
+
+private fun extractQualityBadgeHints(title: String, snippet: String?): List<String> {
+    val combined = if (snippet.isNullOrBlank()) title else "$title $snippet"
+    val out = ArrayList<String>(2)
+    if (Regex("""\b(4K|2160p|UHD)\b""", RegexOption.IGNORE_CASE).containsMatchIn(combined)) {
+        out.add("4K")
+    } else if (Regex("""\b(1080p|Full\s?HD|FHD)\b""", RegexOption.IGNORE_CASE).containsMatchIn(combined)) {
+        out.add("HD")
+    }
+    if (Regex("""\b(HDR|Dolby)\b""", RegexOption.IGNORE_CASE).containsMatchIn(combined) && out.size < 2) {
+        out.add("HDR")
+    }
+    return out
+}
+
+/**
+ * Lightweight dark skeleton row shown while shelves load so initial 1080p layout never jumps.
+ */
+@Composable
+fun TvShelfSkeletonRow(
+    titleWidth: Dp = 180.dp,
+    isSquare: Boolean = false
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .padding(start = 20.dp)
+                .width(titleWidth)
+                .height(18.dp)
+                .background(Color(0xFF1E1E1E), RoundedCornerShape(6.dp))
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            repeat(if (isSquare) 5 else 4) {
+                Column(
+                    modifier = Modifier.width(if (isSquare) 156.dp else 260.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(if (isSquare) 156.dp else 260.dp)
+                            .height(if (isSquare) 156.dp else 146.dp)
+                            .background(Color(0xFF1E1E1E), ThumbShape)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.88f)
+                            .height(14.dp)
+                            .background(Color(0xFF1E1E1E), RoundedCornerShape(4.dp))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.55f)
+                            .height(12.dp)
+                            .background(Color(0xFF181818), RoundedCornerShape(4.dp))
+                    )
+                }
+            }
+        }
+    }
 }
 
 /**
