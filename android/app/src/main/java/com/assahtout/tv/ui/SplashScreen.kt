@@ -5,6 +5,7 @@ import android.media.MediaPlayer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -41,8 +42,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -54,11 +53,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -188,7 +190,6 @@ fun SplashScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val pool = remember { SplashPool() }
-    val logoBitmap = remember { ImageBitmap.imageResource(context.resources, R.drawable.ic_header_logo) }
     val splashFocus = remember { FocusRequester() }
 
     var elapsedMs by remember { mutableFloatStateOf(0f) }
@@ -477,12 +478,12 @@ fun SplashScreen(
                         alpha = logoAlpha
                     }
                     .clip(CircleShape)
+                    .border(1.5.dp, Color(0x33FFFFFF), CircleShape)
             ) {
                 Image(
-                    bitmap = logoBitmap,
+                    painter = painterResource(id = R.drawable.assahtout_brand_logo),
                     contentDescription = "M. ASSAHTOUT TV",
                     contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.Medium,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -549,11 +550,16 @@ fun SplashScreen(
                     .graphicsLayer { alpha = textAlpha }
             ) {
                 Text(
-                    text = "M. ASSAHTOUT",
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(color = Color(0xFFF5F5F7), fontWeight = FontWeight.Bold)) {
+                            append("M. ASSAHTOUT ")
+                        }
+                        withStyle(SpanStyle(color = Color(0xFFFF1E2D), fontWeight = FontWeight.ExtraBold)) {
+                            append("TV")
+                        }
+                    },
                     fontSize = titleFontSp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = titleSpacingSp,
-                    color = Color(0xFFF5F5F7)
+                    letterSpacing = titleSpacingSp
                 )
                 if (beamProgress > 0.01f) {
                     Spacer(Modifier.height((10f * uiScale).dp))

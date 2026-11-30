@@ -47,8 +47,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -60,12 +58,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -391,6 +392,7 @@ fun AppRoot() {
                                         is Route.Tab -> when (currentRoute.dest) {
                                             RailDestination.HOME -> HomeScreen(
                                                 browseMode = HomeBrowseMode.HOME,
+                                                isHomeActive = !showSplash && !modalOpen,
                                                 contentFocusRequester = contentFocusRequester,
                                                 railFocusRequester = activeRailFocus,
                                                 searchPillFocusRequester = searchPillFocusRequester,
@@ -403,6 +405,7 @@ fun AppRoot() {
                                             )
                                             RailDestination.MUSIC -> HomeScreen(
                                                 browseMode = HomeBrowseMode.MUSIC,
+                                                isHomeActive = !showSplash && !modalOpen,
                                                 contentFocusRequester = contentFocusRequester,
                                                 railFocusRequester = activeRailFocus,
                                                 searchPillFocusRequester = searchPillFocusRequester,
@@ -415,6 +418,7 @@ fun AppRoot() {
                                             )
                                             RailDestination.GAMING -> HomeScreen(
                                                 browseMode = HomeBrowseMode.GAMING,
+                                                isHomeActive = !showSplash && !modalOpen,
                                                 contentFocusRequester = contentFocusRequester,
                                                 railFocusRequester = activeRailFocus,
                                                 searchPillFocusRequester = searchPillFocusRequester,
@@ -741,35 +745,12 @@ private fun CobaltTopHeaderBar(
 
         Spacer(Modifier.weight(1f))
 
-        // Top-Right Brand Wordmark: Red play icon + bold white M. ASSAHTOUT TV
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(end = 24.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(28.dp)
-                    .height(20.dp)
-                    .background(Color(0xFFFF0000), RoundedCornerShape(6.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = TvIcons.Play,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(13.dp)
-                )
-            }
-            Text(
-                text = "M. ASSAHTOUT TV",
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-0.3).sp,
-                maxLines = 1
-            )
-        }
+        // Top-Right Brand Mark: Custom circular M. ASSAHTOUT TV emblem + two-tone wordmark
+        AssahtoutBrandMark(
+            modifier = Modifier.padding(end = 24.dp),
+            logoSize = 34.dp,
+            fontSize = 17.sp
+        )
     }
 }
 
@@ -822,7 +803,7 @@ private fun FloatingOverlayLeftRail(
 
     Box(
         modifier = modifier
-            .then(if (expanded) Modifier.width(300.dp).fillMaxHeight() else Modifier.width(railWidth).fillMaxHeight())
+            .then(if (expanded) Modifier.width(290.dp).fillMaxHeight() else Modifier.width(railWidth).fillMaxHeight())
     ) {
         if (expanded) {
             Box(
@@ -830,11 +811,10 @@ private fun FloatingOverlayLeftRail(
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            listOf(
-                                Color(0xF50F0F0F),
-                                Color(0xE60F0F0F),
-                                Color.Transparent
-                            )
+                            0.0f to Color(0xFC0F0F0F),
+                            0.72f to Color(0xF20F0F0F),
+                            0.88f to Color(0xB80F0F0F),
+                            1.0f to Color.Transparent
                         )
                     )
             )
@@ -1141,10 +1121,8 @@ private fun AboutUpdatesDialog(
     onShowUpdate: (UpdateCheckDto) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val primaryFocus = remember { FocusRequester() }
-    val logoBitmap = remember { ImageBitmap.imageResource(context.resources, R.drawable.ic_header_logo) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
 
@@ -1177,18 +1155,25 @@ private fun AboutUpdatesDialog(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Image(
-                    bitmap = logoBitmap,
+                    painter = painterResource(id = R.drawable.assahtout_brand_logo),
                     contentDescription = "M. ASSAHTOUT TV",
-                    contentScale = ContentScale.Fit,
-                    filterQuality = FilterQuality.Low,
-                    modifier = Modifier.size(34.dp)
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, Color(0x33FFFFFF), CircleShape)
                 )
                 Column {
                     Text(
-                        text = "M. ASSAHTOUT TV",
-                        color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.ExtraBold)) {
+                                append("M. ASSAHTOUT ")
+                            }
+                            withStyle(SpanStyle(color = Color(0xFFFF1E2D), fontWeight = FontWeight.ExtraBold)) {
+                                append("TV")
+                            }
+                        },
+                        fontSize = 20.sp
                     )
                     Text(
                         text = "Version ${BuildConfig.VERSION_NAME} • Developed by Mohammed Assahtout",

@@ -38,11 +38,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,7 +79,6 @@ fun AuthOverlay(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val accent = MaterialTheme.colorScheme.primary
-    val logoBitmap = remember { ImageBitmap.imageResource(context.resources, R.drawable.ic_header_logo) }
 
     var showWelcomeGate by remember(isFirstRunWelcome, authStatus.tvSignedIn) {
         mutableStateOf(isFirstRunWelcome && !authStatus.tvSignedIn)
@@ -356,12 +354,13 @@ fun AuthOverlay(
                         horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         Image(
-                            bitmap = logoBitmap,
+                            painter = painterResource(id = R.drawable.assahtout_brand_logo),
                             contentDescription = "M. ASSAHTOUT TV",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(58.dp)
                                 .clip(CircleShape)
+                                .border(1.dp, Color(0x33FFFFFF), CircleShape)
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(

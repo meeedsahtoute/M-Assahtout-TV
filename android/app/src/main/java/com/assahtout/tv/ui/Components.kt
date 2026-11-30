@@ -53,10 +53,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -71,6 +76,7 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import com.assahtout.tv.R
 import com.assahtout.tv.core.AuthStatusDto
 import com.assahtout.tv.core.NativeBridge
 import com.assahtout.tv.core.ProgressEntryDto
@@ -82,6 +88,49 @@ private val ShortsShape = RoundedCornerShape(12.dp)
 private val BadgeShape = RoundedCornerShape(4.dp)
 private val PillShape = RoundedCornerShape(20.dp)
 private val ZeroBorder = Border(BorderStroke(0.dp, Color.Transparent))
+
+/**
+ * Unified M. ASSAHTOUT TV brand mark matching the Windows desktop header:
+ * razor-sharp nodpi circular emblem + two-tone "M. ASSAHTOUT TV" wordmark.
+ */
+@Composable
+fun AssahtoutBrandMark(
+    modifier: Modifier = Modifier,
+    logoSize: Dp = 34.dp,
+    fontSize: TextUnit = 17.sp,
+    showWordmark: Boolean = true
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.assahtout_brand_logo),
+            contentDescription = "M. ASSAHTOUT TV",
+            modifier = Modifier
+                .size(logoSize)
+                .clip(CircleShape)
+                .border(1.dp, Color(0x33FFFFFF), CircleShape),
+            contentScale = ContentScale.Crop
+        )
+        if (showWordmark) {
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.ExtraBold)) {
+                        append("M. ASSAHTOUT ")
+                    }
+                    withStyle(SpanStyle(color = Color(0xFFFF1E2D), fontWeight = FontWeight.ExtraBold)) {
+                        append("TV")
+                    }
+                },
+                fontSize = fontSize,
+                letterSpacing = 0.5.sp,
+                maxLines = 1
+            )
+        }
+    }
+}
 
 fun formatDurationSecs(secs: Long): String {
     val s = secs.coerceAtLeast(0L)

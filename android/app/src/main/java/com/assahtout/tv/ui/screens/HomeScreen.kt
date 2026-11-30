@@ -48,6 +48,7 @@ import com.assahtout.tv.core.FeedCache
 import com.assahtout.tv.core.NativeBridge
 import com.assahtout.tv.core.ProgressEntryDto
 import com.assahtout.tv.core.RawItemDto
+import com.assahtout.tv.core.SearchFilterDto
 import com.assahtout.tv.core.VideoItemDto
 import com.assahtout.tv.ui.ErrorPane
 import com.assahtout.tv.ui.TvLandscapeVideoCard
@@ -92,6 +93,7 @@ fun HomeScreen(
     onRegisterHeaderDown: ((() -> Unit)?) -> Unit = {},
     authStatus: AuthStatusDto = AuthStatusDto(),
     authRefreshNonce: Int = 0,
+    isHomeActive: Boolean = true,
     onPlayVideo: (VideoItemDto) -> Unit,
     onOpenChannel: (String) -> Unit,
     onOpenPlaylist: (String) -> Unit
@@ -124,6 +126,7 @@ fun HomeScreen(
     val rowStates = remember { List(6) { LazyListState() } }
     var lastFocusedShelf by remember(browseMode) { mutableIntStateOf(0) }
     val lastFocusedCardInShelf = remember(browseMode) { mutableStateMapOf<Int, Int>() }
+    var hasAppliedInitialFocus by remember(browseMode) { mutableStateOf(false) }
 
     LaunchedEffect(browseMode, authRefreshNonce, reloadNonce) {
         error = null
@@ -182,11 +185,27 @@ fun HomeScreen(
                         loading = false
                     }
                 )
+                var resolvedMusic = musicItems
                 musicJob.await().onSuccess { res ->
                     if (res.items.isNotEmpty()) {
+                        resolvedMusic = res.items
                         musicItems = res.items
                         progressMap = progressMap + res.progress
                         launch { FeedCache.writeHomeFeed(context, EXPLORE_MUSIC, res) }
+                    }
+                }
+                val primaryIds = primaryItems.mapTo(HashSet(primaryItems.size)) { rawItemStableId(it) }
+                val distinctMusicCount = resolvedMusic.count {
+                    it.Video?.isShort != true && !primaryIds.contains(rawItemStableId(it))
+                }
+                if (distinctMusicCount < 4) {
+                    NativeBridge.search("music official audio", SearchFilterDto(), null).onSuccess { res ->
+                        if (res.items.isNotEmpty()) {
+                            val combined = dedupeRawItems(resolvedMusic + res.items)
+                            musicItems = combined
+                            progressMap = progressMap + res.progress
+                            launch { FeedCache.writeHomeFeed(context, EXPLORE_MUSIC, res) }
+                        }
                     }
                 }
                 recentJob.await().onSuccess { res ->
@@ -349,6 +368,20 @@ fun HomeScreen(
         onDispose { onRegisterHeaderDown(null) }
     }
 
+    LaunchedEffect(isHomeActive, shelves.firstOrNull()?.items?.isNotEmpty()) {
+        if (isHomeActive && !hasAppliedInitialFocus && shelves.isNotEmpty() && shelves.first().items.isNotEmpty()) {
+            delay(80L)
+            var focused = runCatching { shelfFirstCardRequesters[0].requestFocus() }.isSuccess
+            if (!focused) {
+                delay(140L)
+                focused = runCatching { shelfFirstCardRequesters[0].requestFocus() }.isSuccess
+            }
+            if (focused) {
+                hasAppliedInitialFocus = true
+            }
+        }
+    }
+
     Box(
         modifier = Modifier.fillMaxSize()
     ) {
@@ -417,7 +450,7 @@ fun HomeScreen(
                             LazyRow(
                                 state = rowState,
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                contentPadding = PaddingValues(start = 20.dp, end = 56.dp, top = 6.dp, bottom = 6.dp),
+                                contentPadding = PaddingValues(start = 20.dp, end = 56.dp, top = 8.dp, bottom = 8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 itemsIndexed(
@@ -536,65 +569,77 @@ private fun buildShelvesForMode(
     newsOrSportsItems: List<RawItemDto>,
     signedIn: Boolean
 ): List<HomeShelfData> {
+    val usedIds = HashSet<String>(64)
+    fun takeUniqueNonShorts(source: List<RawItemDto>, limit: Int = 18): List<RawItemDto> {
+        if (source.isEmpty()) return emptyList()
+        val picked = ArrayList<RawItemDto>(limit.coerceAtMost(source.size))
+        for (item in source) {
+            if (item.Video?.isShort == true) continue
+            val stableId = rawItemStableId(item)
+            if (usedIds.add(stableId)) {
+                picked.add(item)
+                if (picked.size >= limit) break
+            }
+        }
+        return picked
+    }
+
     val cleanPrimary = primaryItems.filter { it.Video?.isShort != true }.ifEmpty { primaryItems }
     return when (browseMode) {
         HomeBrowseMode.HOME -> {
             val out = ArrayList<HomeShelfData>(5)
-            if (cleanPrimary.isNotEmpty()) {
+            val recommendedList = takeUniqueNonShorts(cleanPrimary, 18)
+            if (recommendedList.isNotEmpty()) {
                 out.add(
                     HomeShelfData(
                         key = "home_recommended",
                         title = "Recommended videos",
                         kind = ShelfLayoutKind.LANDSCAPE_16_9,
-                        items = cleanPrimary.take(18)
+                        items = recommendedList
                     )
                 )
             }
-            val musicList = musicItems.filter { it.Video?.isShort != true }
-                .ifEmpty { cleanPrimary.drop(6).take(14) }
-                .ifEmpty { cleanPrimary.take(12) }
+            val musicList = takeUniqueNonShorts(musicItems, 18)
             if (musicList.isNotEmpty()) {
                 out.add(
                     HomeShelfData(
                         key = "home_music_square",
                         title = "Recommended music",
                         kind = ShelfLayoutKind.SQUARE_1_1,
-                        items = musicList.take(18)
+                        items = musicList
                     )
                 )
             }
-            val recentList = recentItems.filter { it.Video?.isShort != true }
-                .ifEmpty { cleanPrimary.drop(12).take(16) }
+            val recentList = takeUniqueNonShorts(recentItems, 18)
             if (recentList.isNotEmpty()) {
                 out.add(
                     HomeShelfData(
                         key = "home_recent",
                         title = "Recently uploaded",
                         kind = ShelfLayoutKind.LANDSCAPE_16_9,
-                        items = recentList.take(18)
+                        items = recentList
                     )
                 )
             }
-            val subLiveList = subsOrLiveItems.filter { it.Video?.isShort != true }
+            val subLiveList = takeUniqueNonShorts(subsOrLiveItems, 18)
             if (subLiveList.isNotEmpty()) {
                 out.add(
                     HomeShelfData(
                         key = "home_subs_or_live",
                         title = if (signedIn) "Subscriptions" else "Live & Trending",
                         kind = ShelfLayoutKind.LANDSCAPE_16_9,
-                        items = subLiveList.take(18)
+                        items = subLiveList
                     )
                 )
             }
-            val gnCombined = dedupeRawItems(gamingItems + newsOrSportsItems)
-                .filter { it.Video?.isShort != true }
+            val gnCombined = takeUniqueNonShorts(dedupeRawItems(gamingItems + newsOrSportsItems), 18)
             if (gnCombined.isNotEmpty()) {
                 out.add(
                     HomeShelfData(
                         key = "home_gaming_news",
                         title = "Gaming & News",
                         kind = ShelfLayoutKind.LANDSCAPE_16_9,
-                        items = gnCombined.take(18)
+                        items = gnCombined
                     )
                 )
             }
@@ -603,34 +648,37 @@ private fun buildShelvesForMode(
 
         HomeBrowseMode.MUSIC -> {
             val out = ArrayList<HomeShelfData>(3)
-            val topMusic = cleanPrimary.ifEmpty { musicItems.filter { it.Video?.isShort != true } }
+            val topMusicPool = dedupeRawItems(cleanPrimary.ifEmpty { musicItems } + musicItems)
+            val topMusic = takeUniqueNonShorts(topMusicPool, 12)
             if (topMusic.isNotEmpty()) {
                 out.add(
                     HomeShelfData(
                         key = "music_recommended",
                         title = "Music videos",
                         kind = ShelfLayoutKind.LANDSCAPE_16_9,
-                        items = topMusic.take(18)
+                        items = topMusic
                     )
                 )
+            }
+            val quickPicks = takeUniqueNonShorts(topMusicPool, 18)
+            if (quickPicks.isNotEmpty()) {
                 out.add(
                     HomeShelfData(
                         key = "music_quick_picks",
                         title = "Quick picks",
                         kind = ShelfLayoutKind.SQUARE_1_1,
-                        items = topMusic.drop(4).ifEmpty { topMusic }.take(18)
+                        items = quickPicks
                     )
                 )
             }
-            val liveMusic = subsOrLiveItems.filter { it.Video?.isShort != true }
-                .ifEmpty { recentItems.filter { it.Video?.isShort != true } }
+            val liveMusic = takeUniqueNonShorts(subsOrLiveItems.ifEmpty { recentItems }, 18)
             if (liveMusic.isNotEmpty()) {
                 out.add(
                     HomeShelfData(
                         key = "music_live",
                         title = "Live & Performances",
                         kind = ShelfLayoutKind.LANDSCAPE_16_9,
-                        items = liveMusic.take(18)
+                        items = liveMusic
                     )
                 )
             }
@@ -639,37 +687,36 @@ private fun buildShelvesForMode(
 
         HomeBrowseMode.GAMING -> {
             val out = ArrayList<HomeShelfData>(3)
-            val topGaming = cleanPrimary.ifEmpty { gamingItems.filter { it.Video?.isShort != true } }
+            val topGaming = takeUniqueNonShorts(cleanPrimary.ifEmpty { gamingItems }, 18)
             if (topGaming.isNotEmpty()) {
                 out.add(
                     HomeShelfData(
                         key = "gaming_trending",
                         title = "Gaming",
                         kind = ShelfLayoutKind.LANDSCAPE_16_9,
-                        items = topGaming.take(18)
+                        items = topGaming
                     )
                 )
             }
-            val liveGaming = subsOrLiveItems.filter { it.Video?.isShort != true }
+            val liveGaming = takeUniqueNonShorts(subsOrLiveItems, 18)
             if (liveGaming.isNotEmpty()) {
                 out.add(
                     HomeShelfData(
                         key = "gaming_live",
                         title = "Live streams",
                         kind = ShelfLayoutKind.LANDSCAPE_16_9,
-                        items = liveGaming.take(18)
+                        items = liveGaming
                     )
                 )
             }
-            val sportsNews = dedupeRawItems(recentItems + newsOrSportsItems)
-                .filter { it.Video?.isShort != true }
+            val sportsNews = takeUniqueNonShorts(dedupeRawItems(recentItems + newsOrSportsItems), 18)
             if (sportsNews.isNotEmpty()) {
                 out.add(
                     HomeShelfData(
                         key = "gaming_sports_news",
                         title = "Sports & News",
                         kind = ShelfLayoutKind.LANDSCAPE_16_9,
-                        items = sportsNews.take(18)
+                        items = sportsNews
                     )
                 )
             }
