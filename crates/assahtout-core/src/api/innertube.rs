@@ -8,6 +8,11 @@ use serde_json::{Value, json};
 const BASE: &str = "https://www.youtube.com/youtubei/v1";
 pub const WEB_VERSION: &str = "2.20251120.01.00";
 
+fn region() -> (String, String) {
+    let s = crate::store::settings_snapshot();
+    (s.language.clone(), s.region.clone())
+}
+
 fn web_context() -> Value {
     let s = crate::store::settings_snapshot();
     json!({

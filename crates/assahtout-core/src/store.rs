@@ -1194,7 +1194,7 @@ fn contains_whole_word(haystack: &str, word: &str) -> bool {
         if before_ok && after_ok {
             return true;
         }
-        start = idx + 1;
+        start = end;
     }
     false
 }
