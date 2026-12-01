@@ -47,7 +47,7 @@ impl Pal {
                 surface2: rgb(0x282828).into(),
                 hover: rgb(0x3a3a3a).into(),
                 border: rgb(0x303030).into(),
-                text: rgb(0xf1f1f1).into(),
+                text: rgb(0xffffff).into(),
                 text2: rgb(0xaaaaaa).into(),
                 text3: rgb(0x717171).into(),
                 accent: rgb(accent).into(),
@@ -413,6 +413,30 @@ pub const BRAND_VIOLET: u32 = 0x7A3CF5;
 /// The M. ASSAHTOUT TV app circular logo.
 pub fn logo(size: Pixels) -> Img {
     img(SharedString::from("brand/logo.png")).size(size).flex_none()
+}
+
+/// Razor-sharp circular M. ASSAHTOUT TV emblem (matching Android TV v1.1.7).
+pub fn tv_logo(size: Pixels) -> Div {
+    div()
+        .size(size)
+        .flex_none()
+        .rounded_full()
+        .overflow_hidden()
+        .border_1()
+        .border_color(hsla(0., 0., 1., 0.2))
+        .child(img(SharedString::from("brand/tv_logo.png")).size_full().object_fit(ObjectFit::Cover))
+}
+
+/// Two-tone Cobalt header wordmark ("M. ASSAHTOUT " white + "TV" #FF1E2D).
+pub fn tv_wordmark(_cx: &App) -> Div {
+    div()
+        .flex()
+        .items_baseline()
+        .gap(px(5.))
+        .text_size(px(17.))
+        .font_weight(FontWeight::BOLD)
+        .child(div().text_color(rgb(0xffffff)).child("M. ASSAHTOUT"))
+        .child(div().text_color(rgb(0xff1e2d)).child("TV"))
 }
 
 /// App wordmark next to the logo.

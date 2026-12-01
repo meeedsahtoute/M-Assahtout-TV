@@ -7,12 +7,16 @@ const SVG_HEAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" hei
 const EXTRA: &[(&str, &str)] = &[
     ("icons/history.svg", r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>"#),
     ("icons/trash-2.svg", r#"<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>"#),
+    ("icons/mic.svg", r#"<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>"#),
 ];
 
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        if path == "brand/tv_logo.png" {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../android/app/src/main/res/drawable-nodpi/assahtout_brand_logo.png"))));
+        }
         if path == "brand/logo.png" {
             return Ok(Some(Cow::Borrowed(include_bytes!("../assets/logo.png"))));
         }

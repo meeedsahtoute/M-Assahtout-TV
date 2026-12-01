@@ -16,7 +16,7 @@ fn saved_window_bounds(cx: &App) -> WindowBounds {
     let display_bounds = cx
         .primary_display()
         .map(|d| d.bounds())
-        .unwrap_or_else(|| Bounds::centered(None, size(px(1600.), px(1000.)), cx));
+        .unwrap_or_else(|| Bounds::centered(None, size(px(1600.), px(900.)), cx));
     WindowBounds::Fullscreen(display_bounds)
 }
 
@@ -74,7 +74,7 @@ fn main() {
                 app_id: Some("m-assahtout-tv".into()),
                 window_bounds: Some(saved_window_bounds(cx)),
                 titlebar: Some(TitlebarOptions { title: Some("M. ASSAHTOUT TV".into()), appears_transparent: true, ..Default::default() }),
-                window_min_size: Some(size(px(720.), px(480.))),
+                window_min_size: Some(size(px(1280.), px(720.))),
                 ..Default::default()
             };
             let (main_handle, _) = gpui_kit::open_window(opts, cx, |window, cx| {

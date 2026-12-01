@@ -60,6 +60,11 @@ pub struct SettingsPage {
 type Setter = fn(&mut Settings, String);
 
 impl SettingsPage {
+    pub fn show_about(&mut self, cx: &mut Context<Self>) {
+        self.section = Section::About;
+        cx.notify();
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let s = store::settings_snapshot();
         let fields: Vec<(&'static str, String, &'static str, Setter)> = vec![

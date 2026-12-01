@@ -741,3 +741,215 @@ pub fn grid_columns(avail: Pixels, min_card: f32, gap: Pixels) -> (usize, Pixels
     let card = (w - gap * (cols as f32 - 1.0)) / cols as f32;
     (cols, px(card.floor() - 1.0))
 }
+
+// ───────────────────────── Cobalt TV shelf card (v1.1.7 desktop port) ─────────────────────────
+
+pub fn cobalt_meta_line(v: &VideoItem) -> String {
+    let s = store::settings_snapshot();
+    let mut parts = Vec::new();
+    if !s.hide_view_counts {
+        if let Some(vw) = &v.views_text {
+            if !vw.is_empty() {
+                parts.push(vw.clone());
+            }
+        }
+    }
+    if v.is_live {
+        if parts.is_empty() {
+            parts.push(t("LIVE").into());
+        }
+    } else if let Some(p) = &v.published_text {
+        if !p.is_empty() {
+            parts.push(p.clone());
+        }
+    } else if let Some(ts) = v.published_ts {
+        parts.push(crate::api::json::relative_from_ts(ts));
+    }
+    parts.join(" · ")
+}
+
+/// Renders a horizontal Cobalt shelf card (`296x166` 16:9 or `176x176` 1:1) with a crisp
+/// `3px` solid `#FFFFFF` focus ring strictly around the thumbnail container.
+pub fn cobalt_shelf_card(id_prefix: &str, item: &Item, square: bool, focused: bool, cx: &mut App) -> AnyElement {
+    let p = pal(cx);
+    let w = if square { px(176.) } else { px(296.) };
+    let h = if square { px(176.) } else { px(166.) };
+    let frame_w = w + px(6.);
+    let frame_h = h + px(6.);
+    let ring_color = if focused { hsla(0., 0., 1., 1.) } else { hsla(0., 0., 0., 0.) };
+
+    match item {
+        Item::Video(v) => {
+            let (title, thumb) = branded(v, cx);
+            let route = if v.is_short && !store::settings_snapshot().shorts_in_player {
+                Route::Shorts(Some(v.id.clone()))
+            } else {
+                watch_route(v)
+            };
+            let meta = cobalt_meta_line(v);
+            let v_menu = v.clone();
+            let thumb_box = div()
+                .w(frame_w)
+                .h(frame_h)
+                .px(px(3.))
+                .py(px(3.))
+                .rounded(px(15.))
+                .bg(ring_color)
+                .when(!focused, |d| d.hover(|s| s.bg(hsla(0., 0., 1., 0.45))))
+                .child(thumbnail(v, thumb, w, h, px(12.), cx));
+
+            let mut text_col = div()
+                .w(frame_w)
+                .px(px(3.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    video_title(title)
+                        .text_size(px(14.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(0xffffff)),
+                );
+            if !v.channel_name.is_empty() {
+                let cr = v.channel_id.clone().map(Route::Channel);
+                let ch_name = v.channel_name.clone();
+                text_col = text_col.child(
+                    div()
+                        .id(SharedString::from(format!("{id_prefix}-ch-{}", v.id)))
+                        .text_xs()
+                        .text_color(p.text2)
+                        .hover(move |s| s.text_color(rgb(0xffffff)))
+                        .truncate()
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            if let Some(r) = cr.clone() {
+                                navigate(r, window, cx);
+                            }
+                        })
+                        .child(ch_name),
+                );
+            }
+            if !meta.is_empty() || v.is_live {
+                let mut meta_row = div().flex().items_center().gap(px(6.)).min_w_0();
+                if v.is_live {
+                    meta_row = meta_row.child(
+                        div()
+                            .px(px(5.))
+                            .py(px(1.))
+                            .rounded(px(4.))
+                            .bg(rgb(0xcc0000))
+                            .text_size(px(10.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(white())
+                            .child(t("LIVE")),
+                    );
+                }
+                if !meta.is_empty() {
+                    meta_row = meta_row.child(div().text_xs().text_color(p.text2).truncate().child(meta));
+                }
+                text_col = text_col.child(meta_row);
+            }
+
+            div()
+                .id(SharedString::from(format!("{id_prefix}-v-{}", v.id)))
+                .on_hover(prefetch_hover(&v.id))
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w(frame_w)
+                .gap(px(6.))
+                .cursor_pointer()
+                .on_aux_click(middle_click_tab(route.clone()))
+                .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    open_menu(ev.position(), video_menu_items(&v_menu), window, cx);
+                })
+                .on_click(move |_, window, cx| navigate(route.clone(), window, cx))
+                .child(thumb_box)
+                .child(text_col)
+                .into_any_element()
+        }
+        Item::Playlist(pl) => {
+            let route = Route::Playlist(pl.id.clone());
+            let sub = pl.channel_name.clone().or_else(|| pl.video_count_text.clone()).unwrap_or_default();
+            div()
+                .id(SharedString::from(format!("{id_prefix}-pl-{}", pl.id)))
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w(frame_w)
+                .gap(px(6.))
+                .cursor_pointer()
+                .on_aux_click(middle_click_tab(route.clone()))
+                .on_click(move |_, window, cx| navigate(route.clone(), window, cx))
+                .child(
+                    div()
+                        .w(frame_w)
+                        .h(frame_h)
+                        .px(px(3.))
+                        .py(px(3.))
+                        .rounded(px(15.))
+                        .bg(ring_color)
+                        .when(!focused, |d| d.hover(|s| s.bg(hsla(0., 0., 1., 0.45))))
+                        .child(playlist_thumb(pl.thumbnail.clone(), pl.video_count_text.clone(), w, h, cx)),
+                )
+                .child(
+                    div()
+                        .w(frame_w)
+                        .px(px(3.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(div().text_size(px(14.5)).font_weight(FontWeight::BOLD).text_color(rgb(0xffffff)).line_clamp(2).child(pl.title.clone()))
+                        .when(!sub.is_empty(), |d| d.child(div().text_xs().text_color(p.text2).truncate().child(sub))),
+                )
+                .into_any_element()
+        }
+        Item::Channel(c) => {
+            let route = Route::Channel(c.id.clone());
+            let sub = c.subscribers_text.clone().or_else(|| c.handle.clone()).unwrap_or_default();
+            let av_size = if square { px(96.) } else { px(88.) };
+            div()
+                .id(SharedString::from(format!("{id_prefix}-ch-{}", c.id)))
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w(frame_w)
+                .gap(px(6.))
+                .cursor_pointer()
+                .on_aux_click(middle_click_tab(route.clone()))
+                .on_click(move |_, window, cx| navigate(route.clone(), window, cx))
+                .child(
+                    div()
+                        .w(frame_w)
+                        .h(frame_h)
+                        .px(px(3.))
+                        .py(px(3.))
+                        .rounded(px(15.))
+                        .bg(ring_color)
+                        .when(!focused, |d| d.hover(|s| s.bg(hsla(0., 0., 1., 0.45))))
+                        .child(
+                            div()
+                                .size_full()
+                                .rounded(px(12.))
+                                .bg(p.surface)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(avatar(c.avatar.as_deref(), av_size, &c.name, cx)),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(frame_w)
+                        .px(px(3.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(div().text_size(px(14.5)).font_weight(FontWeight::BOLD).text_color(rgb(0xffffff)).line_clamp(2).child(c.name.clone()))
+                        .when(!sub.is_empty(), |d| d.child(div().text_xs().text_color(p.text2).truncate().child(sub))),
+                )
+                .into_any_element()
+        }
+    }
+}

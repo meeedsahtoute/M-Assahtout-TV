@@ -64,7 +64,7 @@ pub struct UiState {
 }
 impl Global for UiState {}
 
-const COLLAPSED_SIDEBAR_WIDTH: f32 = 88.0;
+const COLLAPSED_SIDEBAR_WIDTH: f32 = 72.0;
 
 pub struct AppHandle(pub WeakEntity<AppView>);
 impl Global for AppHandle {}
@@ -588,6 +588,10 @@ pub struct AppView {
     subs_expanded: bool,
     /// downloads dropdown under the topbar button
     dl_panel: bool,
+    /// true while the mouse is over the left rail (expands it without opening fully)
+    sidebar_hovered: bool,
+    /// active keyboard D-Pad item index (0..=8) when the Cobalt left rail holds focus
+    rail_focus: Option<usize>,
     /// flagship 3.2s optical cinema startup splash overlay
     pub(super) splash: Option<super::splash::SplashState>,
     _subs: Vec<Subscription>,
@@ -596,12 +600,12 @@ pub struct AppView {
 impl AppView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.set_global(AppHandle(cx.entity().downgrade()));
-        cx.set_global(UiState { sidebar_open: true, ..Default::default() });
+        cx.set_global(UiState { sidebar_open: false, ..Default::default() });
         cx.set_global(OpenMenu::default());
         crate::downloads::load_history(cx);
         cx.set_global(AutoplayNext::default());
         cx.set_global(crate::ui::cards::Watched(store::progress_map()));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search or paste a YouTube link")));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search")));
         let dialog_input = cx.new(|cx| InputState::new(window, cx));
         let mut subs = Vec::new();
         subs.push(cx.subscribe_in(&search, window, |this: &mut Self, state, ev: &InputEvent, window, cx| match ev {
@@ -780,6 +784,8 @@ impl AppView {
             drawer_open: false,
             subs_expanded: false,
             dl_panel: false,
+            sidebar_hovered: false,
+            rail_focus: None,
             space_down: false,
             splash: Some(super::splash::SplashState::start()),
             _subs: subs,
@@ -1124,20 +1130,13 @@ impl AppView {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap_2()
-                .h_9()
-                .px_3()
-                .ml_2()
+                .justify_center()
+                .size(px(36.))
                 .rounded_full()
-                .border_1()
-                .border_color(p.border)
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.link)
+                .bg(rgb(0x272727))
                 .cursor_pointer()
-                .hover(move |s| s.bg(p.hover))
-                .child(icon("circle-user").size_5().text_color(p.link))
-                .child(t("Sign in"))
+                .hover(|s| s.bg(rgb(0x3f3f3f)))
+                .child(icon("circle-user").size_5().text_color(rgb(0xf1f1f1)))
                 .on_click(cx.listener(|this, _, _, cx| this.start_sign_in(cx)))
                 .into_any_element();
         }
@@ -1148,12 +1147,11 @@ impl AppView {
             .flex_none()
             .items_center()
             .justify_center()
-            .size_10()
-            .ml_1()
+            .size(px(36.))
             .rounded_full()
             .cursor_pointer()
             .hover(move |s| s.bg(p.hover))
-            .child(crate::ui::avatar(acc.avatar.as_deref(), px(30.), &acc.name, cx))
+            .child(crate::ui::avatar(acc.avatar.as_deref(), px(34.), &acc.name, cx))
             .on_click(move |ev, window, cx| {
                 let label = match &acc.handle {
                     Some(h) => format!("{}  ·  {}", acc.name, h),
@@ -1222,6 +1220,9 @@ impl AppView {
         crate::player::preview::stop(cx);
         crate::ui::image_cache::on_navigate(cx);
         self.drawer_open = false;
+        cx.global_mut::<UiState>().sidebar_open = false;
+        self.sidebar_hovered = false;
+        self.rail_focus = None;
         if route == self.route {
             // re-navigating to the same place refreshes it (like clicking Home again)
             if !matches!(route, Route::Watch { .. }) {
@@ -1282,6 +1283,9 @@ impl AppView {
         crate::player::preview::stop(cx);
         crate::ui::image_cache::on_navigate(cx);
         self.drawer_open = false;
+        cx.global_mut::<UiState>().sidebar_open = false;
+        self.sidebar_hovered = false;
+        self.rail_focus = None;
         // park the shown tab
         let cur = &mut self.tabs[self.active_tab];
         cur.route = self.route.clone();
@@ -1976,7 +1980,18 @@ impl AppView {
             if search_focused {
                 self.show_suggestions = false;
                 window.focus(&self.focus, cx);
+                if matches!(self.route, Route::Home | Route::Explore(_)) {
+                    if let Ok(page) = self.page.clone().downcast::<home::HomePage>() {
+                        page.update(cx, |hp, cx| hp.set_focused(true, cx));
+                    }
+                }
                 cx.notify();
+                return;
+            }
+            if !matches!(self.route, Route::Watch { .. })
+                && (cx.global::<UiState>().sidebar_open || self.sidebar_hovered || self.rail_focus.is_some())
+            {
+                self.collapse_rail(true, window, cx);
                 return;
             }
             if cx.global::<UiState>().fullscreen {
@@ -1994,6 +2009,13 @@ impl AppView {
                         (Some(i), "down") => (i + 1) % n,
                         (Some(i), _) => (i + n - 1) % n,
                     });
+                    cx.notify();
+                } else if k == "down" && matches!(self.route, Route::Home | Route::Explore(_)) {
+                    self.show_suggestions = false;
+                    window.focus(&self.focus, cx);
+                    if let Ok(page) = self.page.clone().downcast::<home::HomePage>() {
+                        page.update(cx, |hp, cx| hp.set_focused(true, cx));
+                    }
                     cx.notify();
                 }
             }
@@ -2040,6 +2062,57 @@ impl AppView {
                     page.update(cx, |s, cx| s.step(if k == "down" { 1 } else { -1 }, cx));
                     return;
                 }
+            }
+        }
+        // Cobalt TV Left Rail keyboard D-Pad navigation
+        if let Some(idx) = self.rail_focus {
+            match k {
+                "up" => {
+                    if idx > 0 {
+                        self.rail_focus = Some(idx - 1);
+                        cx.notify();
+                    }
+                    return;
+                }
+                "down" => {
+                    if idx + 1 < 9 {
+                        self.rail_focus = Some(idx + 1);
+                        cx.notify();
+                    }
+                    return;
+                }
+                "right" => {
+                    self.collapse_rail(true, window, cx);
+                    return;
+                }
+                "enter" | "return" => {
+                    self.activate_rail_index(idx, window, cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        // Cobalt TV D-Pad: delegate arrow/enter keys to HomePage when on Home/Explore
+        if matches!(self.route, Route::Home | Route::Explore(_))
+            && matches!(k, "up" | "down" | "left" | "right" | "enter" | "return")
+            && !search_focused
+            && !dialog_focused
+        {
+            if let Ok(page) = self.page.clone().downcast::<home::HomePage>() {
+                let result = page.update(cx, |hp, cx| hp.handle_nav_key(k, window, cx));
+                match result {
+                    home::NavResult::EnterRail => {
+                        cx.global_mut::<UiState>().sidebar_open = true;
+                        self.rail_focus = Some(self.active_rail_index());
+                        cx.notify();
+                    }
+                    home::NavResult::EnterTopBar => {
+                        let fh = self.search.read(cx).focus_handle(cx);
+                        window.focus(&fh, cx);
+                    }
+                    home::NavResult::Handled => {}
+                }
+                return;
             }
         }
         // typing in a text field (chat, filters, channel search...) isn't a shortcut
@@ -2198,164 +2271,206 @@ impl AppView {
 
     // ───── chrome ─────
 
+    fn active_rail_index(&self) -> usize {
+        match &self.route {
+            Route::Home => 2,
+            Route::Explore(0) => 3,
+            Route::Explore(1) => 4,
+            Route::Subscriptions | Route::Channels => 5,
+            Route::Library | Route::History | Route::LocalPlaylist(_) | Route::Playlist(_) | Route::Downloads => 6,
+            Route::Settings => 7,
+            _ => 2,
+        }
+    }
+
+    fn collapse_rail(&mut self, focus_home: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        cx.global_mut::<UiState>().sidebar_open = false;
+        self.sidebar_hovered = false;
+        self.rail_focus = None;
+        if focus_home && matches!(self.route, Route::Home | Route::Explore(_)) {
+            if let Ok(page) = self.page.clone().downcast::<home::HomePage>() {
+                page.update(cx, |hp, cx| hp.set_focused(true, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    fn activate_rail_index(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.collapse_rail(false, window, cx);
+        match idx {
+            0 => {
+                if crate::api::auth::signed_in() {
+                    self.go(Route::Library, window, cx);
+                } else {
+                    self.start_sign_in(cx);
+                }
+            }
+            1 => {
+                let fh = self.search.read(cx).focus_handle(cx);
+                window.focus(&fh, cx);
+            }
+            2 => self.go(Route::Home, window, cx),
+            3 => self.go(Route::Explore(0), window, cx),
+            4 => self.go(Route::Explore(1), window, cx),
+            5 => self.go(Route::Subscriptions, window, cx),
+            6 => self.go(Route::Library, window, cx),
+            7 => self.go(Route::Settings, window, cx),
+            8 => {
+                self.go(Route::Settings, window, cx);
+                if let Ok(page) = self.page.clone().downcast::<settings::SettingsPage>() {
+                    page.update(cx, |sp, cx| sp.show_about(cx));
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn render_topbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        localize_placeholder(&self.search, "Search or paste a YouTube link", window, cx);
-        let p = pal(cx);
-        let can_back = !self.history.is_empty();
+        localize_placeholder(&self.search, "Search", window, cx);
         let suggestions = if self.show_suggestions { self.all_suggestions() } else { Vec::new() };
         let hist: std::collections::HashSet<String> = self.history_suggestions.iter().cloned().collect();
         let sel = self.sel_suggestion;
         let maximized = window.is_fullscreen();
+        let (dl_active, _) = crate::downloads::summary(cx);
+        let p = pal(cx);
+        // ── Cobalt TV 64 px top bar ──────────────────────────────────────────────
+        // LEFT: Avatar (above 72px rail) + Mic + "Search" pill | drag gap | RIGHT: circular logo + M. ASSAHTOUT TV + window controls
         let bar = div()
             .id("topbar")
             .flex()
             .flex_none()
             .items_center()
-            .h(px(56.))
-            .pl_4()
-            .bg(p.bg)
+            .h(px(64.))
+            .bg(rgb(0x0f0f0f))
+            // Profile avatar aligned above the 72 px left rail
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .w(px(COLLAPSED_SIDEBAR_WIDTH))
+                    .h_full()
+                    .child(self.account_button(cx)),
+            )
+            // Mic + Search pill cluster ──────────────────────────────────────────
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .pl(px(20.))
+                    // Mic button (40×40, #272727 circle)
+                    .child(
+                        div()
+                            .id("mic-btn")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(40.))
+                            .rounded_full()
+                            .bg(rgb(0x272727))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(0x3f3f3f)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let fh = this.search.read(cx).focus_handle(cx);
+                                window.focus(&fh, cx);
+                                toast(cx, t("Type to search or paste a YouTube link"));
+                            }))
+                            .child(icon("mic").size_5().text_color(rgb(0xf1f1f1))),
+                    )
+                    // Search pill (340×40, #272727)
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .w(px(340.))
+                            .h(px(40.))
+                            .rounded_full()
+                            .bg(rgb(0x272727))
+                            .px_4()
+                            .gap_2()
+                            .child(icon("search").size_4().text_color(rgb(0x909090)))
+                            .child(div().flex_1().min_w_0().child(Input::new(&self.search).appearance(false).cleanable(true)))
+                            .when(!suggestions.is_empty(), |d| {
+                                d.child(
+                                    deferred(
+                                        div()
+                                            .id("suggestions")
+                                            .when(cfg!(target_os = "linux"), |d| d.occlude())
+                                            .absolute()
+                                            .top(px(48.))
+                                            .left_0()
+                                            .w(px(340.))
+                                            .py_2()
+                                            .rounded_xl()
+                                            .bg(p.surface2)
+                                            .border_1()
+                                            .border_color(p.border)
+                                            .shadow_lg()
+                                            .children(suggestions.into_iter().enumerate().map(|(i, s)| {
+                                                let is_hist = hist.contains(&s);
+                                                let s2 = s.clone();
+                                                let s3 = s.clone();
+                                                div()
+                                                    .id(SharedString::from(format!("sug-{i}")))
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_3()
+                                                    .px_4()
+                                                    .py_1p5()
+                                                    .cursor_pointer()
+                                                    .when(sel == Some(i), |d| d.bg(p.hover))
+                                                    .hover(move |st| st.bg(p.hover))
+                                                    .child(icon(if is_hist { "history" } else { "search" }).size_4().text_color(p.text2))
+                                                    .child(div().flex_1().text_color(p.text).font_weight(FontWeight::MEDIUM).child(s))
+                                                    .when(is_hist, |d| {
+                                                        d.child(
+                                                            div()
+                                                                .id(SharedString::from(format!("sugx-{i}")))
+                                                                .text_xs()
+                                                                .text_color(p.link)
+                                                                .child(t("Remove"))
+                                                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                                                    cx.stop_propagation();
+                                                                    store::search_history_remove(&s3);
+                                                                    let q = this.search.read(cx).value().to_string();
+                                                                    this.update_suggestions(q, cx);
+                                                                })),
+                                                        )
+                                                    })
+                                                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                                                        this.submit_search(s2.clone(), window, cx);
+                                                    }))
+                                            })),
+                                    )
+                                    .with_priority(2),
+                                )
+                            }),
+                    ),
+            )
+            // drag region fills the middle
+            .child(drag_gap("drag-l").flex_1().min_w(px(24.)))
+            // RIGHT cluster: circular TV logo + M. ASSAHTOUT TV wordmark + window controls
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(icon_button("menu", "menu", cx).on_click(cx.listener(|this, _, _, cx| {
-                        if matches!(this.route, Route::Watch { .. }) {
-                            this.drawer_open ^= true;
-                        } else {
-                            cx.global_mut::<UiState>().sidebar_open ^= true;
-                        }
-                        cx.refresh_windows();
-                    })))
-                    .child(
-                        icon_button("back", "arrow-left", cx)
-                            .when(!can_back, |d| d.opacity(0.35))
-                            .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
-                    )
-                    .child(icon_button("refresh", "rotate-cw", cx).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))))
+                    .pr_2()
+                    .when(dl_active > 0 || self.dl_panel, |d| d.child(self.render_dl_button(cx)))
                     .child(
                         div()
-                            .id("logo")
+                            .id("tv-brand")
                             .flex()
                             .items_center()
-                            .gap_1()
-                            .ml_2()
+                            .gap_2()
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, window, cx| this.go(Route::Home, window, cx)))
-                            .child(crate::ui::logo(px(28.)))
-                            .child(crate::ui::wordmark(cx)),
-                    ),
-            )
-            // Native caption hit testing must leave the controls clickable.
-            .child(drag_gap("drag-l").flex_1().min_w(px(24.)))
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    // YouTube-width search box that gives way on narrow windows
-                    .flex_shrink(1.)
-                    .min_w(px(220.))
-                    .w(px(640.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .h_10()
-                            .items_center()
-                            .pl_4()
-                            .rounded_l_full()
-                            .border_1()
-                            .border_color(p.border)
-                            .bg(if p.dark { rgb(0x121212).into() } else { p.bg })
-                            .child(Input::new(&self.search).appearance(false).cleanable(true)),
+                            .child(crate::ui::tv_logo(px(34.)))
+                            .child(crate::ui::tv_wordmark(cx)),
                     )
-                    .child(
-                        div()
-                            .id("search-btn")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(64.))
-                            .h_10()
-                            .rounded_r_full()
-                            .border_1()
-                            .border_l_0()
-                            .border_color(p.border)
-                            .bg(p.chip)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.hover))
-                            .child(icon("search").text_color(p.text))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let q = this.search.read(cx).value().to_string();
-                                this.submit_search(q, window, cx);
-                            })),
-                    )
-                    .when(!suggestions.is_empty(), |d| {
-                        d.child(
-                            deferred(
-                                div()
-                                    .id("suggestions")
-                                    .when(cfg!(target_os = "linux"), |d| d.occlude())
-                                    .absolute()
-                                    .top(px(44.))
-                                    .left_0()
-                                    .right(px(64.))
-                                    .py_2()
-                                    .rounded_xl()
-                                    .bg(p.surface2)
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .shadow_lg()
-                                    .children(suggestions.into_iter().enumerate().map(|(i, s)| {
-                                        let is_hist = hist.contains(&s);
-                                        let s2 = s.clone();
-                                        let s3 = s.clone();
-                                        div()
-                                            .id(SharedString::from(format!("sug-{i}")))
-                                            .flex()
-                                            .items_center()
-                                            .gap_3()
-                                            .px_4()
-                                            .py_1p5()
-                                            .cursor_pointer()
-                                            .when(sel == Some(i), |d| d.bg(p.hover))
-                                            .hover(move |st| st.bg(p.hover))
-                                            .child(icon(if is_hist { "history" } else { "search" }).size_4().text_color(p.text2))
-                                            .child(div().flex_1().text_color(p.text).font_weight(FontWeight::MEDIUM).child(s))
-                                            .when(is_hist, |d| {
-                                                d.child(
-                                                    div()
-                                                        .id(SharedString::from(format!("sugx-{i}")))
-                                                        .text_xs()
-                                                        .text_color(p.link)
-                                                        .child(t("Remove"))
-                                                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                                                            cx.stop_propagation();
-                                                            store::search_history_remove(&s3);
-                                                            let q = this.search.read(cx).value().to_string();
-                                                            this.update_suggestions(q, cx);
-                                                        })),
-                                                )
-                                            })
-                                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                                                this.submit_search(s2.clone(), window, cx);
-                                            }))
-                                    })),
-                            )
-                            .with_priority(2),
-                        )
-                    }),
-            )
-            .child(drag_gap("drag-r").flex_1().min_w(px(24.)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(self.render_dl_button(cx))
-                    .child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))))
-                    .child(self.account_button(cx))
                     .child(drag_gap("drag-c").w_3())
                     .child(window_controls(maximized, cx)),
             );
@@ -2369,180 +2484,238 @@ impl AppView {
         let ui = *cx.global::<UiState>();
         let route = self.route.clone();
         let is_watch = matches!(route, Route::Watch { .. });
-        let s = store::settings_snapshot();
-        if !ui.sidebar_open && !is_watch {
-            // compact rail
-            let rail = |id: &'static str, ic: &'static str, label: &'static str, r: Route, active: bool, cx: &mut Context<Self>| {
+        let expanded = ui.sidebar_open || self.sidebar_hovered || self.rail_focus.is_some();
+        let rail_w = if expanded { px(230.) } else { px(COLLAPSED_SIDEBAR_WIDTH) };
+
+        // On the watch page keep the original slide-over drawer behaviour
+        if is_watch {
+            let s = store::settings_snapshot();
+            let row = |id: SharedString, lead: AnyElement, label: String, active: bool| {
                 div()
                     .id(id)
                     .flex()
-                    .flex_col()
+                    .flex_none()
                     .items_center()
-                    .gap_1p5()
-                    .py_3p5()
-                    .w_full()
-                    .px_1()
-                    .rounded_xl()
+                    .gap_5()
+                    .px_3()
+                    .h(px(38.))
+                    .rounded_lg()
                     .cursor_pointer()
-                    .when(active, |d| d.bg(p.chip))
+                    .text_sm()
+                    .text_color(p.text)
+                    .when(active, |d| d.bg(p.chip).font_weight(FontWeight::MEDIUM))
                     .hover(move |s| s.bg(p.hover))
-                    .child(icon(ic).size_5().text_color(if active { p.accent } else { p.text }))
-                    .child(div().w_full().truncate().text_center().text_size(px(10.)).text_color(p.text).child(label))
+                    .child(div().flex().flex_none().items_center().justify_center().size(px(24.)).child(lead))
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+            };
+            let ic = |name: &str, active: bool| -> AnyElement {
+                icon(name).size_5().text_color(if active { p.accent } else { p.text }).into_any_element()
+            };
+            let entry = |id: &'static str, name: &'static str, label: &str, r: Route, active: bool, cx: &mut Context<Self>| {
+                row(id.into(), ic(name, active), t(label).to_string(), active)
                     .on_click(cx.listener(move |this, _, window, cx| this.go(r.clone(), window, cx)))
             };
-            return div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .gap_1()
-                .w(px(COLLAPSED_SIDEBAR_WIDTH))
-                .px_1()
-                .pt_1()
-                .child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, cx))
-                .when(!s.hide_shorts, |d| d.child(rail("r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
-                .child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
-                .child(rail("r-you", "circle-user", "You", Route::Library, route == Route::Library, cx))
-                .child(rail("r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx))
-                .into_any_element();
-        }
-        // one row: icon (or avatar) + label, YouTube-like density
-        let row = |id: SharedString, lead: AnyElement, label: String, active: bool| {
-            div()
-                .id(id)
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_5()
-                .px_3()
-                .h(px(38.))
-                .rounded_lg()
-                .cursor_pointer()
-                .text_sm()
-                .text_color(p.text)
-                .when(active, |d| d.bg(p.chip).font_weight(FontWeight::MEDIUM))
-                .hover(move |s| s.bg(p.hover))
-                .child(div().flex().flex_none().items_center().justify_center().size(px(24.)).child(lead))
-                .child(div().flex_1().min_w_0().truncate().child(label))
-        };
-        let ic = |name: &str, active: bool| -> AnyElement {
-            icon(name).size_5().text_color(if active { p.accent } else { p.text }).into_any_element()
-        };
-        let entry = |id: &'static str, name: &'static str, label: &str, r: Route, active: bool, cx: &mut Context<Self>| {
-            row(id.into(), ic(name, active), t(label).to_string(), active)
-                .on_click(cx.listener(move |this, _, window, cx| this.go(r.clone(), window, cx)))
-        };
-        let heading = |title: &str| {
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .px_3()
-                .pt_1()
-                .pb_1()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text)
-                .child(t(title).to_string())
-        };
-        let sep = || div().flex_none().mx_3().my_3().h(px(1.)).bg(p.border);
-
-        let mut col = div()
-            .id("sidebar")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(232.))
-            .h_full()
-            .px_2()
-            .pt_1()
-            .pb_4()
-            .overflow_y_scroll()
-            .child(entry("s-home", "house", "Home", Route::Home, route == Route::Home, cx))
-            .when(!s.hide_shorts, |d| d.child(entry("s-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
-            .child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
-            .child(sep())
-            .child(
-                heading("You").id("s-you").cursor_pointer().rounded_lg().h(px(38.)).hover(move |s| s.bg(p.hover)).child(icon("chevron-right").size_4().text_color(p.text)).on_click(
-                    cx.listener(|this, _, window, cx| this.go(Route::Library, window, cx)),
-                ),
-            )
-            .child(entry("s-hist", "history", "History", Route::History, route == Route::History, cx))
-            .child(entry("s-pl", "list-video", "Playlists", Route::Library, route == Route::Library, cx));
-        for pl in store::playlists().into_iter().filter(|p| p.protected) {
-            let name = if pl.name == "Watch later" { "clock" } else { "thumbs-up" };
-            let active = route == Route::LocalPlaylist(pl.id);
-            let id = pl.id;
-            col = col.child(
-                row(SharedString::from(format!("s-lp-{id}")), ic(name, active), t(&pl.name).to_string(), active)
-                    .on_click(cx.listener(move |this, _, window, cx| this.go(Route::LocalPlaylist(id), window, cx))),
-            );
-        }
-        col = col.child(entry("s-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx));
-
-        let subs = store::subscriptions();
-        if !subs.is_empty() {
-            const SHOWN: usize = 7;
-            col = col.child(sep()).child(
+            let heading = |title: &str| {
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .pr_1()
-                    .child(heading("Subscriptions"))
-                    .child(
+                    .gap_1()
+                    .px_3()
+                    .pt_1()
+                    .pb_1()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text)
+                    .child(t(title).to_string())
+            };
+            let sep = || div().flex_none().mx_3().my_3().h(px(1.)).bg(p.border);
+            let mut col = div()
+                .id("sidebar")
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w(px(232.))
+                .h_full()
+                .px_2()
+                .pt_1()
+                .pb_4()
+                .overflow_y_scroll()
+                .child(entry("s-home", "house", "Home", Route::Home, route == Route::Home, cx))
+                .when(!s.hide_shorts, |d| d.child(entry("s-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
+                .child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
+                .child(sep())
+                .child(entry("s-hist", "history", "History", Route::History, route == Route::History, cx))
+                .child(entry("s-pl", "list-video", "Playlists", Route::Library, route == Route::Library, cx));
+            col = col.child(entry("s-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx));
+            let subs = store::subscriptions();
+            if !subs.is_empty() {
+                const SHOWN: usize = 7;
+                col = col.child(sep()).child(heading("Subscriptions"));
+                let n = subs.len().min(SHOWN);
+                for sub in subs.iter().take(n) {
+                    let cid = sub.channel_id.clone();
+                    let active = route == Route::Channel(cid.clone());
+                    col = col.child(
+                        row(SharedString::from(format!("s-sub-{}", sub.channel_id)), icon("circle-user").size_5().text_color(p.text).into_any_element(), sub.name.clone(), active)
+                            .on_click(cx.listener(move |this, _, window, cx| this.go(Route::Channel(cid.clone()), window, cx))),
+                    );
+                }
+            }
+            col = col
+                .child(sep())
+                .child(entry("s-set", "settings", "Settings", Route::Settings, route == Route::Settings, cx));
+            return col.into_any_element();
+        }
+
+        // ── Cobalt Floating TV Left Rail (72 px collapsed → 230 px + scrim expanded) ──
+        let signed_acc = if crate::api::auth::signed_in() { crate::api::auth::account() } else { None };
+        let focused_idx = self.rail_focus;
+        let active_idx = self.active_rail_index();
+        let sign_in_label: SharedString = signed_acc
+            .as_ref()
+            .map(|a| SharedString::from(a.name.clone()))
+            .unwrap_or_else(|| SharedString::from("Sign in"));
+
+        let rail_row = |idx: usize, id: &'static str, lead: AnyElement, label: SharedString, selected: bool, cx: &mut Context<Self>| {
+            let is_pill_white = expanded && (focused_idx == Some(idx) || (focused_idx.is_none() && selected));
+            let is_pill_dim = expanded && !is_pill_white && selected;
+            let fg = if is_pill_white {
+                rgb(0x0f0f0f)
+            } else if selected {
+                rgb(0xffffff)
+            } else {
+                rgb(0xaaaaaa)
+            };
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .w_full()
+                .when(expanded, |d| {
+                    d.gap_4()
+                        .px_4()
+                        .h(px(44.))
+                        .rounded_full()
+                        .when(is_pill_white, |d| d.bg(rgb(0xffffff)))
+                        .when(is_pill_dim, |d| d.bg(rgb(0x272727)))
+                        .when(!is_pill_white && !is_pill_dim, |d| d.hover(|s| s.bg(rgb(0x272727))))
+                })
+                .when(!expanded, |d| {
+                    d.justify_center()
+                        .h(px(48.))
+                        .rounded_xl()
+                        .when(selected, |d| d.bg(rgb(0x272727)))
+                        .when(!selected, |d| d.hover(|s| s.bg(rgb(0x1f1f1f))))
+                })
+                .child(div().flex().flex_none().items_center().justify_center().size(px(24.)).child(lead))
+                .when(expanded, |d| {
+                    d.child(
                         div()
-                            .id("s-manage")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .text_xs()
-                            .text_color(p.text2)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.hover).text_color(p.text))
-                            .child(t("Manage"))
-                            .on_click(cx.listener(|this, _, window, cx| this.go(Route::Channels, window, cx))),
-                    ),
-            );
-            let n = if self.subs_expanded { subs.len() } else { subs.len().min(SHOWN) };
-            for sub in subs.iter().take(n) {
-                let cid = sub.channel_id.clone();
-                let active = route == Route::Channel(cid.clone());
-                col = col.child(
-                    row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active)
-                        .on_click(cx.listener(move |this, _, window, cx| this.go(Route::Channel(cid.clone()), window, cx))),
-                );
-            }
-            if subs.len() > SHOWN {
-                let expanded = self.subs_expanded;
-                col = col.child(
-                    row(
-                        "s-subs-more".into(),
-                        icon(if expanded { "chevron-up" } else { "chevron-down" }).size_5().text_color(p.text).into_any_element(),
-                        if expanded { t("Show fewer").into() } else { tf!("Show {0} more", subs.len() - SHOWN) },
-                        false,
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .font_weight(if is_pill_white || selected { FontWeight::BOLD } else { FontWeight::MEDIUM })
+                            .text_color(fg)
+                            .whitespace_nowrap()
+                            .child(label),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.subs_expanded ^= true;
-                        cx.notify();
-                    })),
-                );
+                })
+                .on_click(cx.listener(move |this, _, window, cx| this.activate_rail_index(idx, window, cx)))
+        };
+
+        let icon_color_for = |idx: usize, selected: bool| {
+            let is_pill_white = expanded && (focused_idx == Some(idx) || (focused_idx.is_none() && selected));
+            if is_pill_white {
+                rgb(0x0f0f0f)
+            } else if selected {
+                rgb(0xffffff)
+            } else {
+                rgb(0xaaaaaa)
             }
+        };
+
+        let signin_lead: AnyElement = if let Some(acc) = &signed_acc {
+            crate::ui::avatar(acc.avatar.as_deref(), px(24.), &acc.name, cx)
+        } else {
+            icon("circle-user").size_5().text_color(icon_color_for(0, false)).into_any_element()
+        };
+
+        let rail = div()
+            .id("cobalt-rail")
+            .occlude()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(rail_w)
+            .h_full()
+            .bg(rgb(0x0f0f0f))
+            .pt_2()
+            .pb_5()
+            .when(expanded, |d| d.px_3())
+            .when(!expanded, |d| d.px_2())
+            .gap(px(4.))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if this.sidebar_hovered != *hovered {
+                    this.sidebar_hovered = *hovered;
+                    cx.notify();
+                }
+            }))
+            .child(rail_row(0, "r-signin", signin_lead, sign_in_label, false, cx))
+            .child(rail_row(1, "r-search", icon("search").size_5().text_color(icon_color_for(1, false)).into_any_element(), "Search".into(), false, cx))
+            .child(rail_row(2, "r-home", icon("house").size_5().text_color(icon_color_for(2, active_idx == 2)).into_any_element(), "Home".into(), active_idx == 2, cx))
+            .child(rail_row(3, "r-music", icon("music").size_5().text_color(icon_color_for(3, active_idx == 3)).into_any_element(), "Music".into(), active_idx == 3, cx))
+            .child(rail_row(4, "r-gaming", icon("gamepad-2").size_5().text_color(icon_color_for(4, active_idx == 4)).into_any_element(), "Gaming".into(), active_idx == 4, cx))
+            .child(rail_row(5, "r-subs", icon("tv").size_5().text_color(icon_color_for(5, active_idx == 5)).into_any_element(), "Subscriptions".into(), active_idx == 5, cx))
+            .child(rail_row(6, "r-lib", icon("list-video").size_5().text_color(icon_color_for(6, active_idx == 6)).into_any_element(), "Library".into(), active_idx == 6, cx))
+            .child(div().flex_1())
+            .child(rail_row(7, "r-settings", icon("settings").size_5().text_color(icon_color_for(7, active_idx == 7)).into_any_element(), "Settings".into(), active_idx == 7, cx))
+            .child(rail_row(8, "r-about", icon("info").size_5().text_color(icon_color_for(8, false)).into_any_element(), "About / Updates".into(), false, cx));
+
+        if expanded {
+            div()
+                .id("rail-wrap")
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .flex()
+                .child(rail)
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(120.))
+                        .h_full()
+                        .bg(linear_gradient(
+                            90.,
+                            linear_color_stop(hsla(0., 0., 0.059, 0.98), 0.0),
+                            linear_color_stop(hsla(0., 0., 0.059, 0.72), 1.0),
+                        )),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(170.))
+                        .h_full()
+                        .bg(linear_gradient(
+                            90.,
+                            linear_color_stop(hsla(0., 0., 0.059, 0.72), 0.0),
+                            linear_color_stop(hsla(0., 0., 0.059, 0.0), 1.0),
+                        )),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .id("rail-wrap")
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .flex()
+                .child(rail)
+                .into_any_element()
         }
-        if !s.hide_explore {
-            col = col.child(sep()).child(heading("Explore"));
-            let icons = ["music", "gamepad-2", "newspaper", "trophy", "radio", "shirt", "lightbulb"];
-            for (i, (name, _)) in innertube::EXPLORE.iter().enumerate() {
-                let active = route == Route::Explore(i);
-                col = col.child(
-                    row(SharedString::from(format!("s-ex-{i}")), ic(icons.get(i).copied().unwrap_or("compass"), active), t(name).to_string(), active)
-                        .on_click(cx.listener(move |this, _, window, cx| this.go(Route::Explore(i), window, cx))),
-                );
-            }
-        }
-        col = col
-            .child(sep())
-            .child(entry("s-set", "settings", "Settings", Route::Settings, route == Route::Settings, cx));
-        col.into_any_element()
     }
 
     /// The sidebar as a slide-over on the watch page.
@@ -3321,11 +3494,18 @@ impl Render for AppView {
             };
             root = root.child(self.render_topbar(window, cx)).children(self.render_tabs(cx)).child(
                 div()
+                    .relative()
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .children(sidebar)
-                    .child(page_area.flex_1().min_w_0().h_full()),
+                    .child(
+                        page_area
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .when(!is_watch, |d| d.pl(px(COLLAPSED_SIDEBAR_WIDTH))),
+                    )
+                    .children(sidebar),
             );
             {
                 // a smaller window keeps the mini player on screen
@@ -3519,7 +3699,7 @@ pub fn restore_window(window: &mut Window) {
 fn drag_gap(id: &'static str) -> Stateful<Div> {
     let gap = div()
         .id(id)
-        .h(px(56.))
+        .h(px(64.))
         .window_control_area(WindowControlArea::Drag);
     #[cfg(target_os = "linux")]
     let gap = gap.on_mouse_down(MouseButton::Left, |event, window, cx| {
@@ -3543,7 +3723,7 @@ fn window_controls(maximized: bool, cx: &App) -> impl IntoElement {
             .items_center()
             .justify_center()
             .w(px(46.))
-            .h(px(56.))
+            .h(px(64.))
             .text_color(p.text)
             // Keep Max handled in app code so it cleanly toggles Fullscreen <-> Maximized
             // without Windows WM_NCLBUTTONUP bypassing on_click to restore to a floating window.
