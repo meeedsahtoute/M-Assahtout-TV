@@ -688,7 +688,7 @@ impl HomePage {
 }
 
 impl Render for HomePage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = pal(cx);
         let body: AnyElement = match &self.feeds {
             Load::Loading => div()

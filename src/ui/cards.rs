@@ -862,7 +862,7 @@ pub fn cobalt_shelf_card(id_prefix: &str, item: &Item, square: bool, focused: bo
                 .on_aux_click(middle_click_tab(route.clone()))
                 .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    open_menu(ev.position(), video_menu_items(&v_menu), window, cx);
+                    open_menu(ev.position, video_menu_items(&v_menu), window, cx);
                 })
                 .on_click(move |_, window, cx| navigate(route.clone(), window, cx))
                 .child(thumb_box)
