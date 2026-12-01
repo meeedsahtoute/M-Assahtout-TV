@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="android/app/src/main/res/drawable-nodpi/splash_logo.png" alt="M. ASSAHTOUT TV" width="150">
+  <img src="android/app/src/main/res/drawable-nodpi/assahtout_brand_logo.png" alt="M. ASSAHTOUT TV" width="110" />
 </p>
 
 <h1 align="center">M. ASSAHTOUT TV</h1>
