@@ -313,10 +313,12 @@ impl HomePage {
             let res = blocking(move || -> anyhow::Result<HomeFeeds> {
                 match mode {
                     HomeBrowseMode::Home => {
-                        let (primary, music_raw, recent, subs_or_live, gaming) = std::thread::scope(|s| {
+                        let (primary, featured_raw, recent, subs_or_live, gaming) = std::thread::scope(|s| {
                             let p = s.spawn(fetch_primary_home);
-                            let m = s.spawn(|| {
-                                innertube::explore(EXPLORE[0].1).map(|p| p.items).unwrap_or_default()
+                            let f = s.spawn(|| {
+                                let mut items = innertube::explore(EXPLORE[6].1).map(|p| p.items).unwrap_or_default();
+                                items.extend(innertube::explore(EXPLORE[3].1).map(|p| p.items).unwrap_or_default());
+                                items
                             });
                             let r = s.spawn(recently_uploaded);
                             let sl = s.spawn(|| {
@@ -341,7 +343,7 @@ impl HomePage {
                             });
                             (
                                 p.join().unwrap_or_default(),
-                                m.join().unwrap_or_default(),
+                                f.join().unwrap_or_default(),
                                 r.join().unwrap_or_default(),
                                 sl.join().unwrap_or_default(),
                                 g.join().unwrap_or_default(),
@@ -349,29 +351,29 @@ impl HomePage {
                         });
 
                         let primary_ids: HashSet<String> = primary.iter().map(stable_item_id).collect();
-                        let distinct_music = music_raw
+                        let distinct_featured = featured_raw
                             .iter()
                             .filter(|it| {
                                 !matches!(it, Item::Video(v) if v.is_short)
                                     && !primary_ids.contains(&stable_item_id(it))
                             })
                             .count();
-                        let mut music = music_raw;
-                        if distinct_music < 4 {
+                        let mut featured = featured_raw;
+                        if distinct_featured < 4 {
                             if let Ok(search_res) =
-                                innertube::search("music official audio", &Default::default())
+                                innertube::search("documentary science nature 4k", &Default::default())
                             {
-                                music.extend(search_res.items);
+                                featured.extend(search_res.items);
                             }
                         }
 
-                        if primary.is_empty() && music.is_empty() && gaming.is_empty() {
+                        if primary.is_empty() && featured.is_empty() && gaming.is_empty() {
                             anyhow::bail!("{}", t("Couldn't reach YouTube. Check your connection."));
                         }
 
                         Ok(HomeFeeds {
                             primary,
-                            music,
+                            music: featured,
                             recent,
                             subs_or_live,
                             gaming,
@@ -473,6 +475,9 @@ impl HomePage {
         let mut take_unique = |source: &[Item], limit: usize| -> Vec<Item> {
             let mut out = Vec::with_capacity(limit.min(source.len()));
             for item in source {
+                if s.family_safe && !store::is_family_safe_item(item) {
+                    continue;
+                }
                 if let Item::Video(v) = item {
                     if v.is_short
                         || store::is_filtered(v, &s)
@@ -515,9 +520,9 @@ impl HomePage {
                 if !rec.is_empty() {
                     built.push(make_shelf("home_recommended", t("Recommended videos").into(), false, rec));
                 }
-                let music = take_unique(&feeds.music, 18);
-                if !music.is_empty() {
-                    built.push(make_shelf("home_music_square", t("Recommended music").into(), true, music));
+                let featured = take_unique(&feeds.music, 18);
+                if !featured.is_empty() {
+                    built.push(make_shelf("home_featured_square", t("Featured & Trending").into(), true, featured));
                 }
                 let recent = take_unique(&feeds.recent, 18);
                 if !recent.is_empty() {

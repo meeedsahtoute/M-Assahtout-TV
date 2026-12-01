@@ -11,3 +11,5 @@ pub mod recommend;
 pub mod shorts_preload;
 pub mod store;
 pub mod transcript;
+
+pub use store::{is_family_safe_item, is_family_safe_video};

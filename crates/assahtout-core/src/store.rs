@@ -64,6 +64,7 @@ pub struct Settings {
     pub hide_channel_avatars: bool,
     pub hide_chapters: bool,
     pub hide_explore: bool,
+    pub family_safe: bool,
     pub blocked_keywords: Vec<String>,
     /// (channel_id, name)
     pub blocked_channels: Vec<(String, String)>,
@@ -153,7 +154,7 @@ impl Default for Settings {
             accent: 0xff0033,
             start_page: "home".into(),
             grid_columns: 0,
-            region: "US".into(),
+            region: "MA".into(),
             language: "en".into(),
             stream_backend: "auto".into(),
             display_server: "auto".into(),
@@ -195,6 +196,7 @@ impl Default for Settings {
             hide_channel_avatars: false,
             hide_chapters: false,
             hide_explore: false,
+            family_safe: true,
             blocked_keywords: Vec::new(),
             blocked_channels: Vec::new(),
             history_enabled: true,
@@ -383,6 +385,18 @@ mod download_dir_migration_tests {
             Some("/home/demo/Downloads/M-Assahtout-TV")
         );
         assert_eq!(migrate_download_dir("D:\\Videos\\Archive"), None);
+    }
+
+    #[test]
+    fn family_safe_defaults_and_filter() {
+        let defaults = super::Settings::default();
+        assert_eq!(defaults.region, "MA");
+        assert!(defaults.family_safe);
+        assert!(!super::is_family_safe_video("Say Now - Hot & talking (Official)", "Say Now"));
+        assert!(!super::is_family_safe_video("Late Night NSFW Explicit Mix", "Club"));
+        assert!(!super::is_family_safe_video("Channel", "OnlyFans Official"));
+        assert!(super::is_family_safe_video("Swap Memory vs RAM Explained", "Tech Channel"));
+        assert!(super::is_family_safe_video("Morocco Travel Documentary 4K", "Nature Films"));
     }
 }
 
@@ -1136,7 +1150,88 @@ pub fn set_channel_skip_silence(channel_id: &str, skip: bool) {
 // ───────────────────────── content filter ─────────────────────────
 
 /// Returns true if the video should be hidden according to filtering settings.
+pub const FAMILY_UNSAFE_TRIGGERS: &[&str] = &[
+    "explicit",
+    "uncensored",
+    "nsfw",
+    "18+",
+    "adult only",
+    "sexy",
+    "bikini",
+    "lingerie",
+    "twerk",
+    "strip",
+    "naked",
+    "nude",
+    "hot & talking",
+    "hot and talking",
+    "wap",
+    "onlyfans",
+    "sensual",
+    "erotic",
+    "seductive",
+    "dirty",
+    "boudoir",
+    "playboy",
+    "fetish",
+];
+
+fn contains_whole_word(haystack: &str, word: &str) -> bool {
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(word) {
+        let idx = start + rel;
+        let before_ok = haystack[..idx]
+            .chars()
+            .next_back()
+            .map(|ch| !ch.is_alphanumeric())
+            .unwrap_or(true);
+        let end = idx + word.len();
+        let after_ok = haystack[end..]
+            .chars()
+            .next()
+            .map(|ch| !ch.is_alphanumeric())
+            .unwrap_or(true);
+        if before_ok && after_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
+/// Returns `true` when both `title` and `channel` are free of explicit or immodest triggers.
+pub fn is_family_safe_video(title: &str, channel: &str) -> bool {
+    let t = title.to_lowercase();
+    let c = channel.to_lowercase();
+    for kw in FAMILY_UNSAFE_TRIGGERS {
+        if *kw == "wap" {
+            if contains_whole_word(&t, kw) || contains_whole_word(&c, kw) {
+                return false;
+            }
+        } else if t.contains(kw) || c.contains(kw) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Returns `true` when an `Item` (Video, Playlist, or Channel) passes family-safety checks.
+pub fn is_family_safe_item(item: &crate::api::types::Item) -> bool {
+    match item {
+        crate::api::types::Item::Video(v) => is_family_safe_video(&v.title, &v.channel_name),
+        crate::api::types::Item::Playlist(p) => {
+            is_family_safe_video(&p.title, p.channel_name.as_deref().unwrap_or(""))
+        }
+        crate::api::types::Item::Channel(c) => {
+            is_family_safe_video(&c.name, c.handle.as_deref().unwrap_or(""))
+        }
+    }
+}
+
 pub fn is_filtered(v: &VideoItem, s: &Settings) -> bool {
+    if s.family_safe && !is_family_safe_video(&v.title, &v.channel_name) {
+        return true;
+    }
     if s.hide_shorts && v.is_short {
         return true;
     }

@@ -146,7 +146,10 @@ pub fn web_call(endpoint: &str, mut body: Value) -> Result<Value> {
     let cookie = cookie_header().ok_or_else(|| anyhow!("browser sign-in not connected"))?;
     let auth = sapisid_auth().ok_or_else(|| anyhow!("browser sign-in not connected"))?;
     let st = crate::store::settings_snapshot();
-    body["context"] = json!({ "client": { "clientName": "WEB", "clientVersion": WEB_VERSION, "hl": st.language, "gl": st.region } });
+    body["context"] = json!({
+        "client": { "clientName": "WEB", "clientVersion": WEB_VERSION, "hl": st.language, "gl": st.region },
+        "user": { "lockedSafetyMode": st.family_safe }
+    });
     let (status, v) = http::post_json_status(
         &format!("https://www.youtube.com/youtubei/v1/{endpoint}?prettyPrint=false"),
         &body,

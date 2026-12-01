@@ -8,14 +8,12 @@ use serde_json::{Value, json};
 const BASE: &str = "https://www.youtube.com/youtubei/v1";
 pub const WEB_VERSION: &str = "2.20251120.01.00";
 
-fn region() -> (String, String) {
-    let s = crate::store::settings_snapshot();
-    (s.language.clone(), s.region.clone())
-}
-
 fn web_context() -> Value {
-    let (hl, gl) = region();
-    json!({ "client": { "clientName": "WEB", "clientVersion": WEB_VERSION, "hl": hl, "gl": gl } })
+    let s = crate::store::settings_snapshot();
+    json!({
+        "client": { "clientName": "WEB", "clientVersion": WEB_VERSION, "hl": s.language, "gl": s.region },
+        "user": { "lockedSafetyMode": s.family_safe }
+    })
 }
 
 pub fn call(endpoint: &str, mut body: Value) -> Result<Value> {
@@ -37,6 +35,9 @@ pub fn call(endpoint: &str, mut body: Value) -> Result<Value> {
 pub fn collect_items(v: &Value) -> Page {
     let mut page = Page::default();
     walk_items(v, &mut page);
+    if crate::store::settings_snapshot().family_safe {
+        page.items.retain(crate::store::is_family_safe_item);
+    }
     page
 }
 

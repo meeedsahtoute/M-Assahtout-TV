@@ -95,10 +95,11 @@ pub fn for_you() -> Vec<Item> {
 }
 
 fn videos(items: Vec<Item>) -> Vec<VideoItem> {
+    let safe_only = crate::store::settings_snapshot().family_safe;
     items
         .into_iter()
         .filter_map(|i| match i {
-            Item::Video(v) if !v.is_short && !v.is_upcoming => Some(v),
+            Item::Video(v) if !v.is_short && !v.is_upcoming && (!safe_only || crate::store::is_family_safe_video(&v.title, &v.channel_name)) => Some(v),
             _ => None,
         })
         .collect()

@@ -276,9 +276,14 @@ fn apply_dearrow_to_items(items: &mut [Item], titles: bool, thumbs: bool) {
 fn filter_items(items: Vec<Item>, s: &store::Settings) -> Vec<Item> {
     items
         .into_iter()
-        .filter(|it| match it {
-            Item::Video(v) => !store::is_filtered(v, s),
-            _ => true,
+        .filter(|it| {
+            if s.family_safe && !store::is_family_safe_item(it) {
+                return false;
+            }
+            match it {
+                Item::Video(v) => !store::is_filtered(v, s),
+                _ => true,
+            }
         })
         .collect()
 }
@@ -466,9 +471,9 @@ fn recently_uploaded() -> Result<Vec<Item>> {
 }
 
 fn anonymous_explore_mix() -> Result<Page> {
-    // Combine Music, Gaming and Learning explore feeds when the user has zero watch history yet
+    // Combine family-safe Sports, Gaming and Learning explore feeds when the user has zero watch history yet
     let (r1, r2, r3) = std::thread::scope(|s| {
-        let h1 = s.spawn(|| innertube::explore(innertube::EXPLORE[0].1));
+        let h1 = s.spawn(|| innertube::explore(innertube::EXPLORE[3].1));
         let h2 = s.spawn(|| innertube::explore(innertube::EXPLORE[1].1));
         let h3 = s.spawn(|| innertube::explore(innertube::EXPLORE[6].1));
         (
@@ -905,6 +910,7 @@ pub extern "system" fn Java_com_assahtout_tv_core_NativeBridge_nativeGetWatchBun
         });
 
         let mut watch = watch_res?;
+        watch.related = filter_items(watch.related, &s);
         let stream_info = stream_res?;
         let dearrow = da_res;
         if let Some(ref b) = dearrow {

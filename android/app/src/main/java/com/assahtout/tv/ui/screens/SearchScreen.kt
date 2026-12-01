@@ -122,11 +122,12 @@ fun SearchScreen(
             }
             NativeBridge.search(trimmed, f, cont).fold(
                 onSuccess = { res ->
+                    val safeItems = res.items.filter { it.isFamilySafe() }
                     if (cont == null) {
-                        results = res.items
+                        results = safeItems
                         progress = res.progress
                     } else {
-                        results = results + res.items
+                        results = results + safeItems
                         progress = progress + res.progress
                     }
                     continuation = res.continuation

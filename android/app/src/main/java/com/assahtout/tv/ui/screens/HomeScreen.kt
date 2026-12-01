@@ -82,6 +82,36 @@ private const val EXPLORE_GAMING = "explore:UCOpNcN46UbXVtpKMrmU4Abg"
 private const val EXPLORE_NEWS = "explore:UCYfdidRxbB8Qhf0Nx7ioOYw"
 private const val EXPLORE_SPORTS = "explore:UCEgdi0XIXXZ-qJOFPf4JSKw"
 private const val EXPLORE_LIVE = "explore:UC4R8DWoMoI7CAwX8_LjQHig"
+private const val EXPLORE_LEARNING = "explore:UCtFRv9O2AHqOZjjynzrv-xg"
+
+private val FAMILY_UNSAFE_TRIGGERS = listOf(
+    "explicit", "uncensored", "nsfw", "18+", "adult only", "sexy", "bikini",
+    "lingerie", "twerk", "strip", "naked", "nude", "hot & talking",
+    "hot and talking", "wap", "onlyfans", "sensual", "erotic", "seductive",
+    "dirty", "boudoir", "playboy", "fetish"
+)
+
+private val WAP_WORD_REGEX = Regex("(?<![\\p{L}\\p{N}])wap(?![\\p{L}\\p{N}])")
+
+internal fun isFamilySafeVideo(title: String, channel: String): Boolean {
+    val t = title.lowercase()
+    val c = channel.lowercase()
+    for (kw in FAMILY_UNSAFE_TRIGGERS) {
+        if (kw == "wap") {
+            if (WAP_WORD_REGEX.containsMatchIn(t) || WAP_WORD_REGEX.containsMatchIn(c)) return false
+        } else if (t.contains(kw) || c.contains(kw)) {
+            return false
+        }
+    }
+    return true
+}
+
+internal fun RawItemDto.isFamilySafe(): Boolean = when {
+    Video != null -> isFamilySafeVideo(Video.title, Video.channelName)
+    Playlist != null -> isFamilySafeVideo(Playlist.title, Playlist.channelName.orEmpty())
+    Channel != null -> isFamilySafeVideo(Channel.name, Channel.handle.orEmpty())
+    else -> true
+}
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -108,10 +138,16 @@ fun HomeScreen(
             HomeBrowseMode.GAMING -> FeedCache.readHomeFeedMemory(EXPLORE_GAMING)
         }
     }
-    val memMusic = remember { FeedCache.readHomeFeedMemory(EXPLORE_MUSIC) }
+    val memMusic = remember(browseMode) {
+        if (browseMode == HomeBrowseMode.HOME) {
+            FeedCache.readHomeFeedMemory(EXPLORE_LEARNING)
+        } else {
+            FeedCache.readHomeFeedMemory(EXPLORE_MUSIC)
+        }
+    }
 
     var primaryItems by remember(browseMode) { mutableStateOf(memPrimary?.items.orEmpty()) }
-    var musicItems by remember { mutableStateOf(memMusic?.items.orEmpty()) }
+    var musicItems by remember(browseMode) { mutableStateOf(memMusic?.items.orEmpty()) }
     var recentItems by remember { mutableStateOf<List<RawItemDto>>(emptyList()) }
     var subsOrLiveItems by remember { mutableStateOf<List<RawItemDto>>(emptyList()) }
     var gamingItems by remember { mutableStateOf<List<RawItemDto>>(emptyList()) }
@@ -133,7 +169,7 @@ fun HomeScreen(
         when (browseMode) {
             HomeBrowseMode.HOME -> {
                 val diskHome = async { FeedCache.readHomeFeed(context, "for_you") }
-                val diskMusic = async { FeedCache.readHomeFeed(context, EXPLORE_MUSIC) }
+                val diskFeatured = async { FeedCache.readHomeFeed(context, EXPLORE_LEARNING) }
                 val diskRecent = async { FeedCache.readHomeFeed(context, "recent") }
                 val diskGaming = async { FeedCache.readHomeFeed(context, EXPLORE_GAMING) }
 
@@ -144,7 +180,7 @@ fun HomeScreen(
                         loading = false
                     }
                 }
-                diskMusic.await()?.let { cached ->
+                diskFeatured.await()?.let { cached ->
                     if (cached.items.isNotEmpty() && musicItems.isEmpty()) {
                         musicItems = cached.items
                     }
@@ -161,7 +197,8 @@ fun HomeScreen(
                 }
 
                 val forYouJob = async { NativeBridge.getHomeFeed("for_you", null) }
-                val musicJob = async { NativeBridge.getHomeFeed(EXPLORE_MUSIC, null) }
+                val featuredLearningJob = async { NativeBridge.getHomeFeed(EXPLORE_LEARNING, null) }
+                val featuredSportsJob = async { NativeBridge.getHomeFeed(EXPLORE_SPORTS, null) }
                 val recentJob = async { NativeBridge.getHomeFeed("recent", null) }
                 val subsOrLiveJob = async {
                     if (authStatus.tvSignedIn) {
@@ -185,26 +222,35 @@ fun HomeScreen(
                         loading = false
                     }
                 )
-                var resolvedMusic = musicItems
-                musicJob.await().onSuccess { res ->
+                val featuredPool = ArrayList<RawItemDto>()
+                featuredLearningJob.await().onSuccess { res ->
+                    featuredPool.addAll(res.items)
+                    progressMap = progressMap + res.progress
                     if (res.items.isNotEmpty()) {
-                        resolvedMusic = res.items
-                        musicItems = res.items
-                        progressMap = progressMap + res.progress
-                        launch { FeedCache.writeHomeFeed(context, EXPLORE_MUSIC, res) }
+                        launch { FeedCache.writeHomeFeed(context, EXPLORE_LEARNING, res) }
                     }
                 }
-                val primaryIds = primaryItems.mapTo(HashSet(primaryItems.size)) { rawItemStableId(it) }
-                val distinctMusicCount = resolvedMusic.count {
-                    it.Video?.isShort != true && !primaryIds.contains(rawItemStableId(it))
+                featuredSportsJob.await().onSuccess { res ->
+                    featuredPool.addAll(res.items)
+                    progressMap = progressMap + res.progress
                 }
-                if (distinctMusicCount < 4) {
-                    NativeBridge.search("music official audio", SearchFilterDto(), null).onSuccess { res ->
+                var resolvedFeatured = dedupeRawItems(featuredPool)
+                if (resolvedFeatured.isNotEmpty()) {
+                    musicItems = resolvedFeatured
+                } else {
+                    resolvedFeatured = musicItems
+                }
+                val primaryIds = primaryItems.mapTo(HashSet(primaryItems.size)) { rawItemStableId(it) }
+                val distinctFeaturedCount = resolvedFeatured.count {
+                    it.Video?.isShort != true && it.isFamilySafe() && !primaryIds.contains(rawItemStableId(it))
+                }
+                if (distinctFeaturedCount < 4) {
+                    NativeBridge.search("documentary science nature 4k", SearchFilterDto(), null).onSuccess { res ->
                         if (res.items.isNotEmpty()) {
-                            val combined = dedupeRawItems(resolvedMusic + res.items)
+                            val combined = dedupeRawItems(resolvedFeatured + res.items)
                             musicItems = combined
                             progressMap = progressMap + res.progress
-                            launch { FeedCache.writeHomeFeed(context, EXPLORE_MUSIC, res) }
+                            launch { FeedCache.writeHomeFeed(context, EXPLORE_LEARNING, res) }
                         }
                     }
                 }
@@ -575,6 +621,7 @@ private fun buildShelvesForMode(
         val picked = ArrayList<RawItemDto>(limit.coerceAtMost(source.size))
         for (item in source) {
             if (item.Video?.isShort == true) continue
+            if (!item.isFamilySafe()) continue
             val stableId = rawItemStableId(item)
             if (usedIds.add(stableId)) {
                 picked.add(item)
@@ -584,7 +631,8 @@ private fun buildShelvesForMode(
         return picked
     }
 
-    val cleanPrimary = primaryItems.filter { it.Video?.isShort != true }.ifEmpty { primaryItems }
+    val cleanPrimary = primaryItems.filter { it.Video?.isShort != true && it.isFamilySafe() }
+        .ifEmpty { primaryItems.filter { it.isFamilySafe() } }
     return when (browseMode) {
         HomeBrowseMode.HOME -> {
             val out = ArrayList<HomeShelfData>(5)
@@ -599,14 +647,14 @@ private fun buildShelvesForMode(
                     )
                 )
             }
-            val musicList = takeUniqueNonShorts(musicItems, 18)
-            if (musicList.isNotEmpty()) {
+            val featuredList = takeUniqueNonShorts(musicItems, 18)
+            if (featuredList.isNotEmpty()) {
                 out.add(
                     HomeShelfData(
-                        key = "home_music_square",
-                        title = "Recommended music",
+                        key = "home_featured_square",
+                        title = "Featured & Trending",
                         kind = ShelfLayoutKind.SQUARE_1_1,
-                        items = musicList
+                        items = featuredList
                     )
                 )
             }

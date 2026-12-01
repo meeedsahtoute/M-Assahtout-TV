@@ -185,7 +185,10 @@ pub fn access_token() -> Option<String> {
 
 fn tv_context() -> Value {
     let s = crate::store::settings_snapshot();
-    json!({ "client": { "clientName": "TVHTML5", "clientVersion": TV_VERSION, "hl": s.language, "gl": s.region } })
+    json!({
+        "client": { "clientName": "TVHTML5", "clientVersion": TV_VERSION, "hl": s.language, "gl": s.region },
+        "user": { "lockedSafetyMode": s.family_safe }
+    })
 }
 
 /// Authorized call to the TV Innertube client.
