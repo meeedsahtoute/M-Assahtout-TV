@@ -50,9 +50,8 @@ pub struct Player {
     pub speed: f64,
     /// Target playback speed when silence skipping is idle
     pub base_speed: f64,
-    /// Dynamic silence detection via libmpv `lavfi=[silencedetect=...]`
+    /// Skip silence via labeled libmpv `af` filter `@skipsilence`
     pub skip_silence: bool,
-    silence_active: bool,
     pub channel_speed_saved: bool,
     keyboard_feedback: Option<(KeyboardFeedback, Task<()>)>,
     pub eof: bool,
@@ -154,7 +153,6 @@ impl Player {
             speed: s.default_speed,
             base_speed: s.default_speed,
             skip_silence: false,
-            silence_active: false,
             channel_speed_saved: false,
             boost: None,
             keyboard_feedback: None,
@@ -351,7 +349,9 @@ impl Player {
                 self.loading = false;
                 self.eof = false;
                 self.apply_caption();
-                self.apply_skip_silence_filter();
+                if self.skip_silence {
+                    self.apply_skip_silence_filter();
+                }
                 cx.emit(PlayerEvent::Loaded);
                 cx.notify();
             }
@@ -416,23 +416,6 @@ impl Player {
                     ("mute", PropValue::Flag(m)) => self.muted = m,
                     ("dwidth", PropValue::Double(w)) => self.video_size.0 = w,
                     ("dheight", PropValue::Double(h)) => self.video_size.1 = h,
-                    ("af-metadata/silencedetect", PropValue::Str(meta)) => {
-                        if self.skip_silence && self.boost.is_none() {
-                            let is_silence = meta.contains("lavfi.silence_start") && !meta.contains("lavfi.silence_end");
-                            if is_silence != self.silence_active {
-                                self.silence_active = is_silence;
-                                let target = if is_silence {
-                                    (self.base_speed * 2.15).clamp(1.75, 2.5)
-                                } else {
-                                    self.base_speed
-                                };
-                                self.speed = target;
-                                if let Some(m) = &self.mpv {
-                                    m.set_f64("speed", target);
-                                }
-                            }
-                        }
-                    }
                     _ => {}
                 }
                 if !quiet {
@@ -653,7 +636,6 @@ impl Player {
         self.transcript_error = None;
         self.search_open = false;
         self.search_focus_pending = false;
-        self.silence_active = false;
         self.channel_speed_saved = false;
         self.annotations = Arc::new(Vec::new());
         self.ambient = None;
@@ -751,7 +733,6 @@ impl Player {
                         p.channel_speed_saved = ch_speed.is_some();
                         p.base_speed = speed;
                         p.speed = speed;
-                        p.silence_active = false;
                         p.skip_silence = p
                             .channel_id
                             .as_deref()
@@ -1186,13 +1167,6 @@ impl Player {
         self.preloaded_until = 0.0;
         let t = if self.duration > 0.0 { t.clamp(0.0, (self.duration - 0.1).max(0.0)) } else { t.max(0.0) };
         self.time = t;
-        if self.silence_active {
-            self.silence_active = false;
-            self.speed = self.base_speed;
-            if let Some(m) = &self.mpv {
-                m.set_f64("speed", self.base_speed);
-            }
-        }
         if let Some(m) = &self.mpv {
             let _ = m.command(&["seek", &format!("{t}"), "absolute+exact"]);
         }
@@ -1264,7 +1238,6 @@ impl Player {
         let s = (s * 100.0).round() / 100.0;
         let s = s.clamp(0.1, 5.0);
         self.boost = None;
-        self.silence_active = false;
         self.base_speed = s;
         self.speed = s;
         if let Some(m) = &self.mpv {
@@ -1280,7 +1253,6 @@ impl Player {
 
     pub fn reset_channel_speed(&mut self, cx: &mut Context<Self>) {
         self.boost = None;
-        self.silence_active = false;
         self.base_speed = 1.0;
         self.speed = 1.0;
         self.channel_speed_saved = false;
@@ -1295,18 +1267,37 @@ impl Player {
     }
 
     fn apply_skip_silence_filter(&self) {
+        const SKIP_SILENCE_LABEL: &str = "@skipsilence";
+        const SKIP_SILENCE_FILTER: &str = "@skipsilence:lavfi=[silenceremove=stop_periods=-1:stop_duration=0.3:stop_threshold=-30dB:detection=peak]";
         if let Some(m) = &self.mpv {
             if self.skip_silence {
-                m.set("af", "lavfi=[silenceremove=stop_periods=-1:stop_duration=0.35:stop_threshold=-38dB]");
+                let _ = m.command_rc(&["af", "remove", SKIP_SILENCE_LABEL]);
+                let res = m.command_rc(&["af", "add", SKIP_SILENCE_FILTER]);
+                let active_af = m.get_string("af").unwrap_or_default();
+                let video_sync = m.get_string("video-sync").unwrap_or_default();
+                match res {
+                    Ok(rc) => eprintln!(
+                        "[skip-silence] enabled (rc={rc}) active af={active_af:?} video-sync={video_sync:?}"
+                    ),
+                    Err((rc, err)) => eprintln!(
+                        "[skip-silence] FAILED to enable (rc={rc}: {err}) active af={active_af:?} video-sync={video_sync:?}"
+                    ),
+                }
             } else {
-                m.set("af", "");
+                let res = m.command_rc(&["af", "remove", SKIP_SILENCE_LABEL]);
+                let active_af = m.get_string("af").unwrap_or_default();
+                match res {
+                    Ok(rc) => eprintln!("[skip-silence] disabled (rc={rc}) active af={active_af:?}"),
+                    Err((rc, err)) => eprintln!(
+                        "[skip-silence] remove returned (rc={rc}: {err}) active af={active_af:?}"
+                    ),
+                }
             }
         }
     }
 
     pub fn set_skip_silence(&mut self, on: bool, cx: &mut Context<Self>) {
         self.skip_silence = on;
-        self.silence_active = false;
         self.apply_skip_silence_filter();
         if let Some(m) = &self.mpv {
             self.speed = self.base_speed;

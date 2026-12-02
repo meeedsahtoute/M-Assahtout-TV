@@ -304,7 +304,6 @@ const OBSERVED: &[(&str, c_int)] = &[
     ("dwidth", MPV_FORMAT_DOUBLE),
     ("dheight", MPV_FORMAT_DOUBLE),
     ("core-idle", MPV_FORMAT_FLAG),
-    ("af-metadata/silencedetect", MPV_FORMAT_STRING),
 ];
 
 #[cfg(windows)]
@@ -609,13 +608,23 @@ impl Mpv {
         if rc < 0 { Err(anyhow!("mpv command {:?}: {}", args.first(), err_str(rc))) } else { Ok(()) }
     }
 
-    pub fn command_sync(&self, args: &[&str]) -> Result<()> {
-        let (_, f) = lib()?;
+    pub fn command_rc(&self, args: &[&str]) -> std::result::Result<c_int, (c_int, String)> {
+        let (_, f) = lib().map_err(|e| (-1, e.to_string()))?;
         let cs: Vec<CString> = args.iter().map(|a| CString::new(*a).unwrap_or_default()).collect();
         let mut ptrs: Vec<*const c_char> = cs.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         let rc = unsafe { (f.command)(self.h.0, ptrs.as_mut_ptr()) };
-        if rc < 0 { Err(anyhow!("mpv command {:?}: {}", args.first(), err_str(rc))) } else { Ok(()) }
+        if rc < 0 {
+            Err((rc, err_str(rc)))
+        } else {
+            Ok(rc)
+        }
+    }
+
+    pub fn command_sync(&self, args: &[&str]) -> Result<()> {
+        self.command_rc(args)
+            .map(|_| ())
+            .map_err(|(rc, msg)| anyhow!("mpv command {:?} (rc={rc}): {msg}", args.first()))
     }
 
     pub fn set(&self, name: &str, value: &str) {
