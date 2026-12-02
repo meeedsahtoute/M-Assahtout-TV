@@ -131,7 +131,9 @@ fun UpdateDialog(
                 },
                 onFailure = { e ->
                     downloading = false
-                    errorMsg = e.message ?: "Download failed"
+                    downloadedApk = null
+                    val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                    errorMsg = "Update failed: $detail"
                 }
             )
         }

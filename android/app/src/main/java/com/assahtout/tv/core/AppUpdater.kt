@@ -145,10 +145,19 @@ object AppUpdater {
         }
     }.getOrNull()
 
+    private fun hasApkMagic(file: File): Boolean = runCatching {
+        if (!file.exists() || !file.isFile || file.length() < 4L) return false
+        file.inputStream().use { input ->
+            val magic = ByteArray(4)
+            input.read(magic) >= 2 && magic[0] == 0x50.toByte() && magic[1] == 0x4B.toByte()
+        }
+    }.getOrDefault(false)
+
     fun launchApkInstaller(context: Context, apkFile: File): ApkInstallResult {
-        if (!apkFile.exists() || !apkFile.isFile || apkFile.length() <= 0L) {
+        if (!apkFile.exists() || !apkFile.isFile || apkFile.length() <= 0L || !hasApkMagic(apkFile)) {
+            apkFile.delete()
             return ApkInstallResult.InvalidApk(
-                "Downloaded APK file is missing or empty. Please retry the download."
+                "Downloaded update file is missing, empty, or not a valid APK package. Please retry."
             )
         }
 
@@ -183,13 +192,25 @@ object AppUpdater {
             )
         }
 
-        val intent = Intent(Intent.ACTION_VIEW).apply {
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             clipData = ClipData.newRawUri(null, uri)
         }
+        @Suppress("DEPRECATION")
+        val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+            clipData = ClipData.newRawUri(null, uri)
+        }
 
-        val resolved = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        val viewResolved = pm.queryIntentActivities(viewIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        val (intent, resolved) = if (viewResolved.isNotEmpty()) {
+            viewIntent to viewResolved
+        } else {
+            installIntent to pm.queryIntentActivities(installIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        }
         for (info in resolved) {
             runCatching {
                 context.grantUriPermission(
@@ -224,20 +245,33 @@ object AppUpdater {
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val url = info.apkUrl?.takeIf { it.startsWith(ALLOWED_DOWNLOAD_PREFIX) }
-                ?: error("Invalid release download URL")
+                ?: error("Release has no valid GitHub APK download URL")
             val dest = File(context.cacheDir, "M-Assahtout-TV.apk")
             val part = File(context.cacheDir, "M-Assahtout-TV.apk.part")
             part.delete()
 
             val client = AppRuntime.okHttpClient(context).newBuilder()
-                .readTimeout(60, TimeUnit.SECONDS)
+                .cache(null)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .readTimeout(90, TimeUnit.SECONDS)
                 .callTimeout(10, TimeUnit.MINUTES)
                 .build()
-            val req = Request.Builder().url(url).build()
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/vnd.android.package-archive, application/octet-stream")
+                .build()
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                val body = resp.body ?: error("Empty response body")
-                val total = body.contentLength().takeIf { it > 0L } ?: info.apkSize.coerceAtLeast(0L)
+                if (!resp.isSuccessful) {
+                    error("GitHub download failed with HTTP ${resp.code}")
+                }
+                val body = resp.body ?: error("GitHub returned an empty response body")
+                val ctype = body.contentType()?.toString()?.lowercase().orEmpty()
+                if (ctype.contains("text/html") || ctype.contains("application/json")) {
+                    error("GitHub returned $ctype instead of an APK package (HTTP ${resp.code})")
+                }
+                val contentLength = body.contentLength()
+                val total = contentLength.takeIf { it > 0L } ?: info.apkSize.coerceAtLeast(0L)
                 val digest = MessageDigest.getInstance("SHA-256")
                 val buf = ByteArray(32 * 1024)
                 var downloaded = 0L
@@ -247,7 +281,8 @@ object AppUpdater {
                     FileOutputStream(part).use { out ->
                         while (true) {
                             val read = input.read(buf)
-                            if (read <= 0) break
+                            if (read < 0) break
+                            if (read == 0) continue
                             out.write(buf, 0, read)
                             digest.update(buf, 0, read)
                             downloaded += read
@@ -260,6 +295,19 @@ object AppUpdater {
                     }
                 }
                 onProgress(ApkDownloadProgress(downloaded, total.coerceAtLeast(downloaded)))
+
+                if (downloaded <= 0L) {
+                    part.delete()
+                    error("Downloaded APK file is empty (0 bytes)")
+                }
+                if (contentLength > 0L && downloaded != contentLength) {
+                    part.delete()
+                    error("Incomplete APK download ($downloaded of $contentLength bytes)")
+                }
+                if (!hasApkMagic(part)) {
+                    part.delete()
+                    error("Downloaded file is not a valid APK package (invalid ZIP header)")
+                }
 
                 val expectedSha = info.sha256?.trim()?.lowercase()?.takeIf { it.length == 64 }
                 if (expectedSha != null) {

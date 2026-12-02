@@ -222,6 +222,7 @@ jobs:
           PY
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not configured — generating an ephemeral keystore for this CI run. Future in-app OTA updates will hit a signature mismatch until ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD are saved in GitHub Secrets."
+            echo "Setup instructions: keytool -genkeypair -keystore release.keystore -alias assahtout -keyalg RSA -keysize 2048 -validity 10000 && base64 -w0 release.keystore"
             keytool -genkeypair -v \
               -keystore android/release.keystore \
               -storepass "${RAW_STORE_PASS:-assahtout123}" \

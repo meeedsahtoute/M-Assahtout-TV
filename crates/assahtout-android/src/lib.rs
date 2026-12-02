@@ -1771,47 +1771,36 @@ pub extern "system" fn Java_com_assahtout_tv_core_NativeBridge_nativeCheckGitHub
 ) -> jstring {
     let cur = req_str(&mut env, current_version);
     jni_json(&mut env, || {
-        // Prefer /releases/latest first; fall back to /releases list if latest lacks an .apk asset.
-        let latest_doc = http::get_json(&format!(
-            "https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
+        // Query the full releases list first so desktop `v*` /releases/latest never hides `android-tv-v*` releases.
+        let list_doc = http::get_json(&format!(
+            "https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=30"
         ))
         .ok();
-        let list_doc = if latest_doc
-            .as_ref()
-            .and_then(|r| r.get("assets").and_then(Value::as_array))
-            .is_some_and(|assets| {
-                assets.iter().any(|a| {
-                    a.get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_ascii_lowercase()
-                        .ends_with(".apk")
-                })
-            }) {
+        let latest_doc = if list_doc.as_ref().and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
             None
         } else {
             http::get_json(&format!(
-                "https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=15"
+                "https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
             ))
             .ok()
         };
 
         let mut candidates: Vec<&Value> = Vec::new();
-        if let Some(ref doc) = latest_doc {
-            if doc.get("tag_name").is_some() {
-                candidates.push(doc);
-            }
-        }
         if let Some(ref list_val) = list_doc {
             if let Some(arr) = list_val.as_array() {
                 candidates.extend(arr.iter());
+            }
+        }
+        if let Some(ref doc) = latest_doc {
+            if doc.get("tag_name").is_some() {
+                candidates.push(doc);
             }
         }
         if candidates.is_empty() {
             return Err(anyhow!("unable to reach GitHub Releases API"));
         }
 
-        let mut best: Option<(String, &Value, &Value)> = None;
+        let mut best: Option<(bool, String, &Value, &Value)> = None;
         for r in candidates {
             if r.get("draft").and_then(Value::as_bool).unwrap_or(false) {
                 continue;
@@ -1828,19 +1817,28 @@ pub extern "system" fn Java_com_assahtout_tv_core_NativeBridge_nativeCheckGitHub
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_ascii_lowercase();
-                n.ends_with(".apk")
+                let u = a
+                    .get("browser_download_url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                n.ends_with(".apk") && !u.is_empty()
             });
             let Some(apk_asset) = apk else { continue };
-            let candidate_ver = tag.trim_start_matches("android-tv-");
-            if best
+            let is_tv_tag = tag.starts_with("android-tv-");
+            let candidate_ver = tag.strip_prefix("android-tv-").unwrap_or(tag);
+            let candidate_key = (is_tv_tag, parse_version(candidate_ver));
+            let is_better = best
                 .as_ref()
-                .map(|(bt, _, _)| parse_version(candidate_ver) > parse_version(bt.trim_start_matches("android-tv-")))
-                .unwrap_or(true)
-            {
-                best = Some((tag.to_string(), r, apk_asset));
+                .map(|(bt_tv, bt, _, _)| {
+                    let best_ver = bt.strip_prefix("android-tv-").unwrap_or(bt);
+                    candidate_key > (*bt_tv, parse_version(best_ver))
+                })
+                .unwrap_or(true);
+            if is_better {
+                best = Some((is_tv_tag, tag.to_string(), r, apk_asset));
             }
         }
-        let Some((tag, r, apk_asset)) = best else {
+        let Some((_, tag, r, apk_asset)) = best else {
             return Ok(UpdateCheckDto {
                 has_update: false,
                 current_version: cur,
@@ -1855,7 +1853,7 @@ pub extern "system" fn Java_com_assahtout_tv_core_NativeBridge_nativeCheckGitHub
                 sha256: None,
             });
         };
-        let normalized_tag = tag.trim_start_matches("android-tv-");
+        let normalized_tag = tag.strip_prefix("android-tv-").unwrap_or(&tag);
         let has_update = if tag == "android-tv-latest" {
             true
         } else {
@@ -1922,6 +1920,15 @@ pub extern "system" fn Java_com_assahtout_tv_core_NativeBridge_nativeDownloadApk
         {
             let mut f = std::fs::File::create(&tmp)?;
             http::download_to(&url, &mut f, |_, _| true)?;
+        }
+        {
+            use std::io::Read;
+            let mut f = std::fs::File::open(&tmp)?;
+            let mut magic = [0u8; 4];
+            if f.read_exact(&mut magic).is_err() || &magic[..2] != b"PK" {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(anyhow!("downloaded file is not a valid APK archive (missing PK header)"));
+            }
         }
         if let Some(want) = sha {
             let got = file_sha256(&tmp)?;
