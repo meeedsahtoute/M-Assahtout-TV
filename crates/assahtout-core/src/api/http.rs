@@ -65,6 +65,17 @@ fn agent() -> ureq::Agent {
     })
 }
 
+fn download_agent() -> ureq::Agent {
+    static DL_AGENT: NetworkAgent = NetworkAgent::new();
+    DL_AGENT.get(&crate::store::settings_snapshot(), |builder| {
+        builder
+            // Large release binaries (50+ MB) exceed the 30s API timeout on slower links.
+            .timeout_global(Some(Duration::from_secs(600)))
+            .http_status_as_error(false)
+            .user_agent(BROWSER_UA)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{IpFamily, NetworkAgent};
@@ -165,9 +176,13 @@ pub fn download_to(
     out: &mut dyn std::io::Write,
     mut progress: impl FnMut(u64, Option<u64>) -> bool,
 ) -> Result<()> {
-    let mut resp = agent().get(url).call()?;
-    if resp.status().as_u16() >= 400 {
-        return Err(anyhow!("HTTP {}", resp.status()));
+    let mut resp = download_agent()
+        .get(url)
+        .call()
+        .with_context(|| format!("GET {url}"))?;
+    let status = resp.status().as_u16();
+    if status >= 400 {
+        return Err(anyhow!("HTTP {status} for {url}"));
     }
     let total = resp
         .headers()
@@ -178,7 +193,9 @@ pub fn download_to(
     let mut buf = vec![0u8; 256 * 1024];
     let mut done = 0u64;
     loop {
-        let n = reader.read(&mut buf)?;
+        let n = reader
+            .read(&mut buf)
+            .with_context(|| format!("stream read failed at {done} bytes for {url}"))?;
         if n == 0 {
             break;
         }

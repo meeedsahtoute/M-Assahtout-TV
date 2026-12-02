@@ -82,35 +82,71 @@ pub fn is_newer(tag: &str, current: &str) -> bool {
     parse_version(tag) > parse_version(current)
 }
 
-fn pick_asset(assets: &[Value]) -> Option<Asset> {
-    let want = |name: &str| {
-        let n = name.to_ascii_lowercase();
-        if cfg!(windows) {
-            n.ends_with(".exe") && n.contains("setup")
+fn log_updater(msg: &str) {
+    eprintln!("[updater] {msg}");
+    use std::io::Write;
+    let path = crate::store::data_dir().join("updater.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "[{}] {msg}", crate::api::json::now());
+    }
+}
+
+fn asset_priority(name: &str) -> Option<u8> {
+    let n = name.to_ascii_lowercase();
+    if cfg!(windows) {
+        if n.ends_with(".exe") && n.contains("setup") {
+            Some(0)
+        } else if n.ends_with(".exe") && (n.contains("installer") || n.contains("win")) {
+            Some(1)
+        } else if n.ends_with(".exe") {
+            Some(2)
+        } else if n.ends_with(".zip") && n.contains("win") {
+            Some(3)
         } else {
-            n.contains("linux") && (n.ends_with(".tar.gz") || n.ends_with(".appimage"))
+            None
         }
-    };
-    assets.iter().find_map(|a| {
-        let name = a.get("name")?.as_str()?;
-        if !want(name) {
-            return None;
-        }
-        let url = a.get("browser_download_url")?.as_str()?;
-        // only files of this project's releases, saved under a plain file name
-        let plain = !name.is_empty() && !name.contains(['/', '\\', ':']) && !name.starts_with('.');
-        let ours = RELEASE_REPOS.iter().any(|repo| url.starts_with(&format!("https://github.com/{repo}/releases/download/")));
-        if !plain || !ours {
-            return None;
-        }
-        let sha256 = a
-            .get("digest")
-            .and_then(Value::as_str)
-            .and_then(|d| d.strip_prefix("sha256:"))
-            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(str::to_ascii_lowercase);
-        Some(Asset { name: name.to_string(), url: url.to_string(), size: a.get("size").and_then(Value::as_u64).unwrap_or(0), sha256 })
-    })
+    } else if n.contains("linux") && n.ends_with(".appimage") {
+        Some(0)
+    } else if n.contains("linux") && n.ends_with(".tar.gz") {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+fn pick_asset(assets: &[Value]) -> Option<Asset> {
+    assets
+        .iter()
+        .filter_map(|a| {
+            let name = a.get("name")?.as_str()?;
+            let rank = asset_priority(name)?;
+            let url = a.get("browser_download_url")?.as_str()?;
+            // only files of this project's releases, saved under a plain file name
+            let plain = !name.is_empty() && !name.contains(['/', '\\', ':']) && !name.starts_with('.');
+            let ours = RELEASE_REPOS
+                .iter()
+                .any(|repo| url.starts_with(&format!("https://github.com/{repo}/releases/download/")));
+            if !plain || !ours {
+                return None;
+            }
+            let sha256 = a
+                .get("digest")
+                .and_then(Value::as_str)
+                .and_then(|d| d.strip_prefix("sha256:"))
+                .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map(str::to_ascii_lowercase);
+            Some((
+                rank,
+                Asset {
+                    name: name.to_string(),
+                    url: url.to_string(),
+                    size: a.get("size").and_then(Value::as_u64).unwrap_or(0),
+                    sha256,
+                },
+            ))
+        })
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, asset)| asset)
 }
 
 /// SHA-256 of a file, as lowercase hex.
@@ -132,14 +168,31 @@ pub(crate) fn file_sha256(path: &std::path::Path) -> Result<String> {
 
 /// The newest published release, if it is newer than this build.
 pub fn check() -> Result<Option<Release>> {
-    let v = http::get_json(&format!("https://api.github.com/repos/{REPO}/releases?per_page=15"))?;
+    let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=15");
+    let v = http::get_json(&url).map_err(|e| {
+        log_updater(&format!("release check failed for {url}: {e:#}"));
+        e
+    })?;
     let list = v.as_array().ok_or_else(|| anyhow!("unexpected reply from GitHub"))?;
-    let newest = list
+    let desktop_releases: Vec<(String, &Value, Option<Asset>)> = list
         .iter()
         .filter(|r| !r.get("draft").and_then(Value::as_bool).unwrap_or(false))
-        .filter_map(|r| Some((r.get("tag_name")?.as_str()?.to_string(), r)))
-        .max_by(|a, b| parse_version(&a.0).cmp(&parse_version(&b.0)));
-    let Some((tag, r)) = newest else { return Ok(None) };
+        .filter_map(|r| {
+            let tag = r.get("tag_name")?.as_str()?.to_string();
+            if tag.to_ascii_lowercase().starts_with("android-tv-") {
+                return None;
+            }
+            let asset = r.get("assets").and_then(Value::as_array).and_then(|a| pick_asset(a));
+            Some((tag, r, asset))
+        })
+        .collect();
+    let newest = desktop_releases
+        .iter()
+        .filter(|(_, _, a)| a.is_some())
+        .max_by(|a, b| parse_version(&a.0).cmp(&parse_version(&b.0)))
+        .or_else(|| desktop_releases.iter().max_by(|a, b| parse_version(&a.0).cmp(&parse_version(&b.0))));
+    let Some((tag, r, asset)) = newest else { return Ok(None) };
+    let tag = tag.clone();
     if !is_newer(&tag, current_version()) {
         return Ok(None);
     }
@@ -150,7 +203,7 @@ pub fn check() -> Result<Option<Release>> {
         notes: s("body"),
         page: s("html_url"),
         prerelease: r.get("prerelease").and_then(Value::as_bool).unwrap_or(false),
-        asset: r.get("assets").and_then(Value::as_array).and_then(|a| pick_asset(a)),
+        asset: asset.clone(),
     }))
 }
 
@@ -236,7 +289,9 @@ pub fn install(cx: &mut App) {
     let result: std::sync::Arc<parking_lot::Mutex<Option<Result<std::path::PathBuf>>>> = Default::default();
     let r2 = result.clone();
     std::thread::spawn(move || {
+        use std::io::Write;
         let res = (|| -> Result<std::path::PathBuf> {
+            log_updater(&format!("downloading {name} from {url} (expected size={size})"));
             // the app's own folder, not a predictable path in a shared temp folder
             let dir = crate::store::data_dir().join("update");
             let _ = std::fs::remove_dir_all(&dir);
@@ -248,22 +303,29 @@ pub fn install(cx: &mut App) {
                 *p2.lock() = (done as f32 / total as f32).min(1.0);
                 true
             })
-            .context("download failed")?;
+            .with_context(|| format!("download failed ({name})"))?;
+            f.flush()?;
             drop(f);
-            if size > 0 && std::fs::metadata(&path)?.len() != size {
-                anyhow::bail!("the download is incomplete");
+            let actual_size = std::fs::metadata(&path)?.len();
+            if size > 0 && actual_size != size {
+                anyhow::bail!("the download is incomplete ({actual_size} / {size} bytes)");
             }
             // the installer runs only if it is exactly the file GitHub has on the release
             let Some(want) = sha256 else {
                 let _ = std::fs::remove_file(&path);
                 anyhow::bail!("GitHub gave no checksum for the installer. Download it from the releases page");
             };
-            if file_sha256(&path)? != want {
+            let actual_sha = file_sha256(&path)?;
+            if actual_sha != want {
                 let _ = std::fs::remove_file(&path);
-                anyhow::bail!("the download doesn't match the release's checksum");
+                anyhow::bail!("the download doesn't match the release's checksum (got {actual_sha}, expected {want})");
             }
+            log_updater(&format!("verified {name} ({actual_size} bytes, sha256={actual_sha})"));
             Ok(path)
         })();
+        if let Err(ref e) = res {
+            log_updater(&format!("update error for {url}: {e:#}"));
+        }
         *r2.lock() = Some(res);
     });
     cx.spawn(async move |cx| {
@@ -280,7 +342,7 @@ pub fn install(cx: &mut App) {
             Ok(path) => run_installer(&path, cx),
             Err(e) => {
                 set_status(Status::Available(rel), cx);
-                toast(cx, tf!("Update failed: {0}", e));
+                toast(cx, tf!("Update failed: {0}", format!("{e:#}")));
             }
         });
     })
@@ -288,14 +350,33 @@ pub fn install(cx: &mut App) {
 }
 
 fn run_installer(path: &std::path::Path, cx: &mut App) {
+    let fname = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if fname.ends_with(".zip") {
+        if let Err(e) = open::that(path) {
+            log_updater(&format!("failed to open archive {}: {e}", path.display()));
+            toast(cx, tf!("Could not open the update archive: {0}", e));
+        } else {
+            store::kv_set("update_skip", "");
+        }
+        return;
+    }
     let mut c = std::process::Command::new(path);
-    c.args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"]);
+    if fname.contains("setup") || fname.contains("installer") {
+        c.args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"]);
+    }
     match c.spawn() {
         Ok(_) => {
             store::kv_set("update_skip", "");
             cx.quit();
         }
-        Err(e) => toast(cx, tf!("Could not start the installer: {0}", e)),
+        Err(e) => {
+            log_updater(&format!("could not start installer {}: {e}", path.display()));
+            toast(cx, tf!("Could not start the installer: {0}", e));
+        }
     }
 }
 
@@ -321,6 +402,16 @@ mod tests {
         let good = format!("M-Assahtout-TV-1.0.0-{ext}");
         let ok = pick_asset(&[asset(&good, &format!("https://github.com/{}/releases/download/v1.0.0/{good}", super::REPO))]).unwrap();
         assert_eq!(ok.sha256.as_deref(), Some("ab".repeat(32).as_str()));
+        if cfg!(windows) {
+            let zip = "M-Assahtout-TV-1.2.0-windows-x64.zip";
+            let setup = "M-Assahtout-TV-1.2.0-setup.exe";
+            let picked = pick_asset(&[
+                asset(zip, &format!("https://github.com/{}/releases/download/v1.2.0/{zip}", super::REPO)),
+                asset(setup, &format!("https://github.com/{}/releases/download/v1.2.0/{setup}", super::REPO)),
+            ])
+            .unwrap();
+            assert_eq!(picked.name, setup);
+        }
         // another repository, or a name that is a path
         assert!(pick_asset(&[asset(&good, &format!("https://github.com/someone/else/releases/download/v1.0.0/{good}"))]).is_none());
         assert!(pick_asset(&[asset(&format!("..\\{good}"), &format!("https://github.com/{}/releases/download/v1.0.0/x", super::REPO))]).is_none());

@@ -90,8 +90,15 @@ jobs:
 
       - name: Checksums
         working-directory: dist
+        env:
+          IS_TV: ${{ needs.check.outputs.is_tv }}
         run: |
           ls -l
+          if [ "$IS_TV" != "true" ]; then
+            ls *-setup.exe >/dev/null
+            ls *-windows-x64.zip >/dev/null
+            ls M-Assahtout-TV.exe >/dev/null
+          fi
           sha256sum -- * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
