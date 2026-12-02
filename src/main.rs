@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-pub use assahtout_core::{api, feed, highlights, import, links, locale, perf, recommend, store, summary, transcript};
+pub use assahtout_core::{api, feed, highlights, import, links, locale, perf, recommend, store, summary, summary as summarizer, transcript};
 
 mod assets;
 mod display;

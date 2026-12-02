@@ -1093,8 +1093,8 @@ impl SettingsPage {
             "Language Gemini writes the AI Summary in. Darija is natural Moroccan Darija in Arabic script",
             segmented(
                 "sumlang",
-                &crate::summary::LANGUAGES.iter().map(|l| (l.to_string(), *l)).collect::<Vec<_>>(),
-                crate::summary::normalize_language(&s.summary_language).to_string(),
+                &crate::summarizer::LANGUAGES.iter().map(|l| (l.to_string(), *l)).collect::<Vec<_>>(),
+                crate::summarizer::normalize_language(&s.summary_language).to_string(),
                 |s, v| s.summary_language = v,
                 cx,
             ),

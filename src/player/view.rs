@@ -1635,7 +1635,7 @@ impl PlayerView {
         self.summary = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = blocking(move || crate::summary::summarize_video(&video.id, &video.title, force)).await;
+            let result = blocking(move || crate::summarizer::summarize_video(&video.id, &video.title, force)).await;
             let _ = this.update(cx, |this, cx| {
                 this.summary = Some(result);
                 this.summary_loading = false;
@@ -1733,8 +1733,8 @@ impl PlayerView {
     /// Cobalt-styled AI Summary modal: spinner, RTL-aware body, Copy and Regenerate.
     fn render_summary(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = store::settings_snapshot();
-        let language = crate::summary::normalize_language(&settings.summary_language);
-        let rtl = crate::summary::is_rtl_language(language);
+        let language = crate::summarizer::normalize_language(&settings.summary_language);
+        let rtl = crate::summarizer::is_rtl_language(language);
         let body = match &self.summary {
             None => String::new(),
             Some(Ok(text)) => text.clone(),
@@ -1742,7 +1742,7 @@ impl PlayerView {
         };
         let failed = matches!(&self.summary, Some(Err(_)));
         let loading = self.summary_loading;
-        let text_color = if failed { rgb(0xff6b6b) } else { white() };
+        let text_color = if failed { rgb(0xff6b6b) } else { rgb(0xffffff) };
         let copy_text = body.clone();
         div()
             .id("ai-summary")

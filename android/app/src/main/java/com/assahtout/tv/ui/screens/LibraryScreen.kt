@@ -1,5 +1,6 @@
 package com.assahtout.tv.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -91,6 +92,10 @@ fun LibraryScreen(
 
     LaunchedEffect(Unit) {
         reloadAll()
+    }
+
+    BackHandler(enabled = showCreate) {
+        showCreate = false
     }
 
     Column(modifier = Modifier.fillMaxSize()) {

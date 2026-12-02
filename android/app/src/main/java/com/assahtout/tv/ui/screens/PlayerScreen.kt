@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -409,32 +410,56 @@ fun PlayerScreen(
         }
     }
 
+    fun restoreQuickRowFocus() {
+        hudVisible = true
+        touchHud()
+        scope.launch {
+            kotlinx.coroutines.yield()
+            kotlinx.coroutines.yield()
+            runCatching { quickRowFocus.requestFocus() }
+        }
+    }
+
+    fun dismissTopOverlay(): Boolean = when {
+        sleepTriggered -> {
+            sleepTriggered = false
+            sleepOption = SleepOption.OFF
+            sleepDeadlineMs = 0L
+            controller.player.playWhenReady = true
+            restoreQuickRowFocus()
+            true
+        }
+        sleepDialogOpen -> {
+            sleepDialogOpen = false
+            restoreQuickRowFocus()
+            true
+        }
+        summaryOpen -> {
+            closeSummary()
+            restoreQuickRowFocus()
+            true
+        }
+        lyricsOpen -> {
+            lyricsOpen = false
+            restoreQuickRowFocus()
+            true
+        }
+        searchOpen -> {
+            searchOpen = false
+            restoreQuickRowFocus()
+            true
+        }
+        drawerOpen -> {
+            drawerOpen = false
+            restoreQuickRowFocus()
+            true
+        }
+        else -> false
+    }
+
     BackHandler {
-        when {
-            sleepTriggered -> {
-                sleepTriggered = false
-                sleepOption = SleepOption.OFF
-                sleepDeadlineMs = 0L
-                controller.player.playWhenReady = true
-                touchHud()
-            }
-            sleepDialogOpen -> {
-                sleepDialogOpen = false
-                touchHud()
-            }
-            lyricsOpen -> {
-                lyricsOpen = false
-                touchHud()
-            }
-            searchOpen -> {
-                searchOpen = false
-                touchHud()
-            }
-            drawerOpen -> {
-                drawerOpen = false
-                touchHud()
-            }
-            else -> exitPlayer()
+        if (!dismissTopOverlay()) {
+            exitPlayer()
         }
     }
 
@@ -660,49 +685,12 @@ fun PlayerScreen(
             .onKeyEvent { ev ->
                 if (ev.nativeKeyEvent.action != KeyEvent.ACTION_DOWN) return@onKeyEvent false
                 if (sleepTriggered) {
-                    sleepTriggered = false
-                    sleepOption = SleepOption.OFF
-                    sleepDeadlineMs = 0L
-                    controller.player.playWhenReady = true
-                    touchHud()
+                    dismissTopOverlay()
                     return@onKeyEvent true
                 }
-                if (sleepDialogOpen) {
+                if (sleepDialogOpen || summaryOpen || lyricsOpen || searchOpen || drawerOpen) {
                     if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
-                        sleepDialogOpen = false
-                        touchHud()
-                        return@onKeyEvent true
-                    }
-                    return@onKeyEvent false
-                }
-                if (summaryOpen) {
-                    if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
-                        closeSummary()
-                        runCatching { quickRowFocus.requestFocus() }
-                        return@onKeyEvent true
-                    }
-                    return@onKeyEvent false
-                }
-                if (lyricsOpen) {
-                    if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
-                        lyricsOpen = false
-                        touchHud()
-                        return@onKeyEvent true
-                    }
-                    return@onKeyEvent false
-                }
-                if (searchOpen) {
-                    if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
-                        searchOpen = false
-                        touchHud()
-                        return@onKeyEvent true
-                    }
-                    return@onKeyEvent false
-                }
-                if (drawerOpen) {
-                    if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
-                        drawerOpen = false
-                        touchHud()
+                        dismissTopOverlay()
                         return@onKeyEvent true
                     }
                     return@onKeyEvent false
@@ -797,6 +785,8 @@ fun PlayerScreen(
                     AndroidView(
                         factory = { ctx ->
                             (LayoutInflater.from(ctx).inflate(R.layout.exo_surface_view, null, false) as PlayerView).apply {
+                                isFocusable = false
+                                isFocusableInTouchMode = false
                                 resizeMode = pState.resizeMode
                                 player = controller.player
                                 tag = settings

@@ -41,6 +41,7 @@
         android:name=".AssahtoutApp"
         android:allowBackup="true"
         android:banner="@drawable/tv_banner"
+        android:enableOnBackInvokedCallback="false"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"

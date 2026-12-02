@@ -180,12 +180,35 @@ fun AppRoot() {
     }
 
     fun navigate(route: Route) {
-        if (route is Route.Tab) {
+        if (backStack.lastOrNull() == route) return
+        if (route == Route.Tab(RailDestination.HOME)) {
             backStack.clear()
             backStack.add(route)
-        } else {
-            backStack.add(route)
+            return
         }
+        if (backStack.isEmpty()) {
+            backStack.add(Route.Tab(RailDestination.HOME))
+        }
+        backStack.add(route)
+        if (backStack.size > 24) {
+            backStack.removeAt(1)
+        }
+    }
+
+    fun popBack(): Boolean {
+        if (backStack.size > 1) {
+            backStack.removeAt(backStack.lastIndex)
+            pendingContentFocus = true
+            return true
+        }
+        val top = backStack.lastOrNull()
+        if (top != Route.Tab(RailDestination.HOME)) {
+            backStack.clear()
+            backStack.add(Route.Tab(RailDestination.HOME))
+            pendingContentFocus = true
+            return true
+        }
+        return false
     }
 
     fun handleResolvedUrl(res: ResolvedUrlDto) {
@@ -251,8 +274,15 @@ fun AppRoot() {
 
     LaunchedEffect(exitHintVisible) {
         if (exitHintVisible) {
-            delay(2500L)
+            delay(2000L)
             exitHintVisible = false
+        }
+    }
+
+    LaunchedEffect(railExpanded) {
+        if (!railExpanded) {
+            exitHintVisible = false
+            lastBackPressMs = 0L
         }
     }
 
@@ -269,35 +299,38 @@ fun AppRoot() {
         }
     }
 
-    // Layered Back navigation: close modal -> collapse rail -> pop backstack -> return Home -> double-back exit
-    BackHandler(enabled = !showSplash && !modalOpen && railExpanded && currentRoute !is Route.Player) {
-        railExpanded = false
-        pendingContentFocus = true
-    }
-
-    BackHandler(enabled = !showSplash && !modalOpen && !railExpanded && backStack.size > 1 && currentRoute !is Route.Player) {
-        backStack.removeAt(backStack.lastIndex)
-        pendingContentFocus = true
-    }
-
-    BackHandler(
-        enabled = !showSplash && !modalOpen && !railExpanded &&
-            backStack.size == 1 && currentRoute is Route.Tab && currentRoute.dest != RailDestination.HOME
-    ) {
-        navigate(Route.Tab(RailDestination.HOME))
-        pendingContentFocus = true
-    }
-
-    BackHandler(
-        enabled = !showSplash && !modalOpen && !railExpanded &&
-            backStack.size == 1 && currentRoute is Route.Tab && currentRoute.dest == RailDestination.HOME
-    ) {
-        val now = System.currentTimeMillis()
-        if (now - lastBackPressMs <= 2500L) {
-            (context as? Activity)?.finish()
-        } else {
-            lastBackPressMs = now
-            exitHintVisible = true
+    // Priority 1: Modals intercept Back inside their own BackHandlers.
+    // Priority 2: Secondary routes pop the back-stack (collapsing rail first if expanded).
+    // Priority 3: Root Home opens/focuses the Navigation Rail on first Back, then exits on double Back within 2s.
+    BackHandler(enabled = !modalOpen && currentRoute !is Route.Player) {
+        when {
+            showSplash -> Unit
+            currentRoute != Route.Tab(RailDestination.HOME) -> {
+                if (railExpanded) {
+                    railExpanded = false
+                    pendingContentFocus = true
+                } else {
+                    popBack()
+                }
+            }
+            !railExpanded -> {
+                railExpanded = true
+                exitHintVisible = false
+                lastBackPressMs = 0L
+                scope.launch {
+                    kotlinx.coroutines.yield()
+                    runCatching { railFocusRequesters.getValue(RailDestination.HOME).requestFocus() }
+                }
+            }
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs <= 2000L) {
+                    (context as? Activity)?.finish()
+                } else {
+                    lastBackPressMs = now
+                    exitHintVisible = true
+                }
+            }
         }
     }
 
@@ -322,11 +355,7 @@ fun AppRoot() {
                             playlistId = currentRoute.playlistId,
                             onPlayVideo = { v, pid -> navigate(Route.Player(v, pid)) },
                             onOpenChannel = { cid -> navigate(Route.Channel(cid)) },
-                            onExit = {
-                                if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
-                                else navigate(Route.Tab(RailDestination.HOME))
-                                pendingContentFocus = true
-                            }
+                            onExit = { popBack() }
                         )
                     } else {
                         val activeTab = (currentRoute as? Route.Tab)?.dest
@@ -463,19 +492,13 @@ fun AppRoot() {
                                         }
                                         is Route.Channel -> ChannelScreen(
                                             channelId = currentRoute.channelId,
-                                            onBack = {
-                                                if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
-                                                pendingContentFocus = true
-                                            },
+                                            onBack = { popBack() },
                                             onPlayVideo = { v -> navigate(Route.Player(v)) },
                                             onOpenPlaylist = { pid -> navigate(Route.Playlist(pid)) }
                                         )
                                         is Route.Playlist -> PlaylistScreen(
                                             playlistId = currentRoute.playlistId,
-                                            onBack = {
-                                                if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
-                                                pendingContentFocus = true
-                                            },
+                                            onBack = { popBack() },
                                             onPlayVideo = { v, pid -> navigate(Route.Player(v, pid)) }
                                         )
                                         is Route.Player -> Unit
@@ -577,7 +600,7 @@ fun AppRoot() {
                         .padding(horizontal = 22.dp, vertical = 12.dp)
                 ) {
                     Text(
-                        text = "Press Back again to exit M. ASSAHTOUT TV",
+                        text = "Press Back again to exit",
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium

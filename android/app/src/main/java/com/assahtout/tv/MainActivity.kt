@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
@@ -35,6 +36,21 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (super.dispatchKeyEvent(event)) {
+            return true
+        }
+        // Treat gamepad B (common on Android TV controllers) identically to remote Back.
+        if (event.keyCode == KeyEvent.KEYCODE_BUTTON_B &&
+            event.action == KeyEvent.ACTION_UP &&
+            !event.isCanceled
+        ) {
+            onBackPressedDispatcher.onBackPressed()
+            return true
+        }
+        return false
     }
 
     private fun hideSystemBars() {
