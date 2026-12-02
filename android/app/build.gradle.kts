@@ -39,13 +39,40 @@ android {
 
     signingConfigs {
         create("release") {
-            val ksPath = System.getenv("ANDROID_KEYSTORE_PATH") ?: "${project.rootDir}/release.keystore"
+            fun cleanSigningEnv(vararg names: String, fallback: String): String {
+                for (name in names) {
+                    val raw = System.getenv(name) ?: continue
+                    val asciiOnly = raw.filter { it in '\u0020'..'\u007E' }
+                    val trimmed = asciiOnly.trim()
+                    if (trimmed.isNotEmpty()) return trimmed
+                }
+                return fallback
+            }
+
+            val ksPath = cleanSigningEnv(
+                "RESOLVED_KEYSTORE_PATH",
+                "ANDROID_KEYSTORE_PATH",
+                fallback = "${project.rootDir}/release.keystore"
+            )
             val ksFile = File(ksPath)
             if (ksFile.exists()) {
+                val resolvedStorePass = cleanSigningEnv(
+                    "RESOLVED_KEYSTORE_PASSWORD",
+                    "ANDROID_KEYSTORE_PASSWORD",
+                    fallback = "assahtout123"
+                )
                 storeFile = ksFile
-                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "assahtout123"
-                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "assahtout"
-                keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: "assahtout123"
+                storePassword = resolvedStorePass
+                keyAlias = cleanSigningEnv(
+                    "RESOLVED_KEY_ALIAS",
+                    "ANDROID_KEY_ALIAS",
+                    fallback = "assahtout"
+                )
+                keyPassword = cleanSigningEnv(
+                    "RESOLVED_KEY_PASSWORD",
+                    "ANDROID_KEY_PASSWORD",
+                    fallback = resolvedStorePass
+                )
             }
         }
     }
@@ -61,7 +88,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            val ksPath = System.getenv("ANDROID_KEYSTORE_PATH") ?: "${project.rootDir}/release.keystore"
+            val ksPath = listOf("RESOLVED_KEYSTORE_PATH", "ANDROID_KEYSTORE_PATH")
+                .firstNotNullOfOrNull { System.getenv(it)?.trim()?.takeIf { p -> p.isNotEmpty() } }
+                ?: "${project.rootDir}/release.keystore"
             if (File(ksPath).exists()) {
                 signingConfig = signingConfigs.getByName("release")
             }

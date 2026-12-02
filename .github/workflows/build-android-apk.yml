@@ -93,23 +93,148 @@ jobs:
 
       - name: Prepare release signing keystore
         run: |
-          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+          if [ -n "${RAW_KEYSTORE_B64}" ]; then
             echo "Using persistent repository keystore secret"
-            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/release.keystore
+            python3 - <<'PY'
+          import base64, os, re, subprocess, tempfile
+
+          raw_b64 = re.sub(r"\s+", "", os.environ.get("RAW_KEYSTORE_B64", ""))
+          ks_path = os.path.abspath("android/release.keystore")
+          with open(ks_path, "wb") as f:
+              f.write(base64.b64decode(raw_b64))
+
+          def ascii_variants(val):
+              if not val:
+                  return []
+              clean = "".join(ch for ch in val if 0x20 <= ord(ch) <= 0x7E)
+              out = []
+              for v in (clean, clean.strip()):
+                  if v and v not in out:
+                      out.append(v)
+              return out
+
+          store_cands = ascii_variants(os.environ.get("RAW_STORE_PASS", "")) + ascii_variants(os.environ.get("RAW_KEY_PASS", "")) + ["assahtout123"]
+          key_cands = ascii_variants(os.environ.get("RAW_KEY_PASS", "")) + ascii_variants(os.environ.get("RAW_STORE_PASS", "")) + ["assahtout123"]
+          alias_cands = ascii_variants(os.environ.get("RAW_ALIAS", "")) + ["assahtout"]
+
+          def dedupe(seq):
+              res = []
+              for x in seq:
+                  if x and x not in res:
+                      res.append(x)
+              return res
+
+          java_src = r'''
+          import java.io.FileInputStream;
+          import java.security.Key;
+          import java.security.KeyStore;
+          import java.util.*;
+
+          public class CheckKs {
+              public static void main(String[] args) throws Exception {
+                  String ksPath = args[0];
+                  String[] stores = args[1].split("\n", -1);
+                  String[] aliases = args[2].split("\n", -1);
+                  String[] keys = args[3].split("\n", -1);
+
+                  String lastErr = "no candidates";
+                  for (String sp : stores) {
+                      if (sp.isEmpty()) continue;
+                      KeyStore ks = KeyStore.getInstance(KeyStore.getDefaultType());
+                      try (FileInputStream fis = new FileInputStream(ksPath)) {
+                          ks.load(fis, sp.toCharArray());
+                      } catch (Exception e) {
+                          // Also try JKS explicitly
+                          try {
+                              ks = KeyStore.getInstance("JKS");
+                              try (FileInputStream fis2 = new FileInputStream(ksPath)) {
+                                  ks.load(fis2, sp.toCharArray());
+                              }
+                          } catch (Exception e2) {
+                              lastErr = "store load failed: " + e.getMessage();
+                              continue;
+                          }
+                      }
+
+                      List<String> allAliases = new ArrayList<>();
+                      Enumeration<String> en = ks.aliases();
+                      while (en.hasMoreElements()) allAliases.add(en.nextElement());
+
+                      List<String> tryAliases = new ArrayList<>();
+                      for (String a : aliases) {
+                          if (a.isEmpty()) continue;
+                          if (ks.containsAlias(a)) tryAliases.add(a);
+                          for (String real : allAliases) {
+                              if (real.equalsIgnoreCase(a) && !tryAliases.contains(real)) tryAliases.add(real);
+                          }
+                      }
+                      for (String real : allAliases) {
+                          if (ks.isKeyEntry(real) && !tryAliases.contains(real)) tryAliases.add(real);
+                      }
+
+                      for (String al : tryAliases) {
+                          for (String kp : keys) {
+                              if (kp.isEmpty()) continue;
+                              try {
+                                  Key k = ks.getKey(al, kp.toCharArray());
+                                  if (k != null) {
+                                      System.out.println("OK\t" + ks.getType() + "\t" + al + "\t" + sp + "\t" + kp);
+                                      return;
+                                  }
+                              } catch (Exception e) {
+                                  lastErr = "getKey(" + al + ") failed: " + e.getMessage();
+                              }
+                          }
+                      }
+                  }
+                  System.err.println(lastErr);
+                  System.exit(2);
+              }
+          }
+          '''
+          with tempfile.TemporaryDirectory() as td:
+              src = os.path.join(td, "CheckKs.java")
+              with open(src, "w", encoding="utf-8") as f:
+                  f.write(java_src)
+              proc = subprocess.run(
+                  [
+                      "java",
+                      src,
+                      ks_path,
+                      "\n".join(dedupe(store_cands)),
+                      "\n".join(dedupe(alias_cands)),
+                      "\n".join(dedupe(key_cands)),
+                  ],
+                  capture_output=True,
+                  text=True,
+              )
+          if proc.returncode != 0:
+              raise SystemExit(f"::error::Unable to unlock ANDROID_KEYSTORE_BASE64: {proc.stderr.strip()}")
+          _, ks_type, matched_alias, matched_sp, matched_kp = proc.stdout.strip().split("\t", 4)
+          print(f"::add-mask::{matched_sp}")
+          print(f"::add-mask::{matched_kp}")
+          print(f"Verified signing keystore (type={ks_type}, alias={matched_alias})")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as envf:
+              envf.write(f"RESOLVED_KEYSTORE_PATH={ks_path}\n")
+              envf.write(f"RESOLVED_KEYSTORE_PASSWORD={matched_sp}\n")
+              envf.write(f"RESOLVED_KEY_ALIAS={matched_alias}\n")
+              envf.write(f"RESOLVED_KEY_PASSWORD={matched_kp}\n")
+          PY
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not configured — generating an ephemeral keystore for this CI run. Future in-app OTA updates will hit a signature mismatch until ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD are saved in GitHub Secrets."
             keytool -genkeypair -v \
               -keystore android/release.keystore \
-              -storepass "${ANDROID_KEYSTORE_PASSWORD:-assahtout123}" \
-              -keypass "${ANDROID_KEY_PASSWORD:-assahtout123}" \
-              -alias "${ANDROID_KEY_ALIAS:-assahtout}" \
+              -storepass "${RAW_STORE_PASS:-assahtout123}" \
+              -keypass "${RAW_KEY_PASS:-assahtout123}" \
+              -alias "${RAW_ALIAS:-assahtout}" \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=M. ASSAHTOUT TV, OU=AndroidTV, O=m.assahtoute, L=Internet, S=Net, C=MA"
           fi
         env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RAW_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          RAW_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RAW_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RAW_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
