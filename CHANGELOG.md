@@ -2,6 +2,11 @@
 
 All notable changes to **M. ASSAHTOUT TV** are documented in this file.
 
+## [1.2.3] - 2026-12-02
+
+### Fixed
+- **AI Video Summarization (Gemini)**: Updated the primary Gemini API model from `gemini-2.5-flash` / `gemini-2.0-flash` to `gemini-3.8-flash` with an automatic fallback loop across `["gemini-3.8-flash", "gemini-2.5-flash"]` on HTTP `404` / `503`.
+
 ## [1.2.2] - 2026-12-02
 
 ### Added

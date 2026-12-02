@@ -14,8 +14,7 @@ use std::time::Duration;
 pub const LANGUAGES: [&str; 4] = ["Darija", "Arabic", "English", "French"];
 
 const API_ROOT: &str = "https://generativelanguage.googleapis.com/v1beta/models";
-const PRIMARY_MODEL: &str = "gemini-2.5-flash";
-const FALLBACK_MODEL: &str = "gemini-2.0-flash";
+const MODELS: [&str; 2] = ["gemini-3.8-flash", "gemini-2.5-flash"];
 /// Gemini answers well inside 25s; anything slower is treated as a network fault.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 /// Long videos get their opening, middle and conclusion kept, up to this budget.
@@ -152,6 +151,20 @@ fn post_model(model: &str, key: &str, prompt: &str) -> Result<(u16, Value), Stri
         .map_err(|e| format!("Could not reach Google Gemini: {e:#}. Check the connection or the proxy setting."))
 }
 
+/// Tries each configured Gemini model in order, falling back on HTTP 404/503.
+fn call_gemini(key: &str, prompt: &str) -> Result<(u16, Value), String> {
+    let mut last: Option<(u16, Value)> = None;
+    for model in MODELS {
+        let (status, body) = post_model(model, key, prompt)?;
+        let try_next = status == 404 || status == 503;
+        last = Some((status, body));
+        if !try_next {
+            break;
+        }
+    }
+    last.ok_or_else(|| "No Gemini models are configured.".to_string())
+}
+
 /// Runs summarisation with the cache consulted first unless forced.
 fn resolve_cached(
     cached: Option<String>,
@@ -238,12 +251,7 @@ pub fn summarize_video(video_id: &str, title: &str, force_refresh: bool) -> Resu
         let material = gather_material(id, video_title, preferred);
         let prompt = prompt_for(video_title, language, &smart_truncate(&material, MAX_INPUT_CHARS));
 
-        let (status, body) = post_model(PRIMARY_MODEL, &key, &prompt)?;
-        let (status, body) = if status == 404 || status == 503 {
-            post_model(FALLBACK_MODEL, &key, &prompt)?
-        } else {
-            (status, body)
-        };
+        let (status, body) = call_gemini(&key, &prompt)?;
         if !(200..300).contains(&status) {
             return Err(api_error(status, &body));
         }
