@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,9 +37,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.tv.material3.Text
 import com.assahtout.tv.BuildConfig
 import com.assahtout.tv.core.ApkDownloadProgress
+import com.assahtout.tv.core.ApkInstallResult
 import com.assahtout.tv.core.AppUpdater
 import com.assahtout.tv.core.UpdateCheckDto
 import kotlinx.coroutines.launch
@@ -50,6 +55,7 @@ fun UpdateDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val primaryFocus = remember { FocusRequester() }
 
@@ -59,24 +65,54 @@ fun UpdateDialog(
     var needsInstallPerm by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    fun triggerInstall(apkFile: File) {
-        if (!AppUpdater.canInstallUnknownApps(context)) {
-            needsInstallPerm = true
-            errorMsg = "Allow \"Install unknown apps\" for M. ASSAHTOUT TV in system settings, then select Retry Install."
-        } else {
-            needsInstallPerm = false
-            if (AppUpdater.launchApkInstaller(context, apkFile)) {
+    fun triggerInstall(apkFile: File, openSettingsIfDenied: Boolean = true) {
+        when (val result = AppUpdater.launchApkInstaller(context, apkFile)) {
+            ApkInstallResult.Launched -> {
+                needsInstallPerm = false
+                errorMsg = null
                 onDismiss()
-            } else {
-                errorMsg = "Could not open Android package installer."
+            }
+            ApkInstallResult.MissingPermission -> {
+                needsInstallPerm = true
+                errorMsg = if (openSettingsIfDenied && AppUpdater.openUnknownSourcesSettings(context)) {
+                    "Enable \"Install unknown apps\" for M. ASSAHTOUT TV in system settings, then return here to finish installing."
+                } else {
+                    "Allow \"Install unknown apps\" for M. ASSAHTOUT TV in Android TV Settings → Apps → Security & restrictions, then select Retry Install."
+                }
+            }
+            is ApkInstallResult.SignatureMismatch -> {
+                needsInstallPerm = false
+                errorMsg = result.message
+            }
+            is ApkInstallResult.InvalidApk -> {
+                downloadedApk = null
+                needsInstallPerm = false
+                errorMsg = result.message
+            }
+            is ApkInstallResult.LaunchFailed -> {
+                needsInstallPerm = false
+                errorMsg = result.message
             }
         }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && needsInstallPerm) {
+                val readyApk = downloadedApk
+                if (readyApk != null && AppUpdater.canInstallUnknownApps(context)) {
+                    triggerInstall(readyApk, openSettingsIfDenied = false)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     fun startDownload() {
         if (downloading) return
         val existing = downloadedApk
-        if (existing != null && existing.exists()) {
+        if (existing != null && existing.exists() && existing.length() > 0L) {
             triggerInstall(existing)
             return
         }
@@ -185,8 +221,16 @@ fun UpdateDialog(
             errorMsg?.let { err ->
                 Text(
                     text = err,
-                    color = if (needsInstallPerm) StColors.Warning else StColors.Error,
-                    fontSize = 13.sp
+                    color = if (needsInstallPerm) StColors.TextPrimary else StColors.Error,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            if (needsInstallPerm) Color(0xFF282828) else Color(0x33EF5350),
+                            RoundedCornerShape(10.dp)
+                        )
+                        .padding(12.dp)
                 )
             }
 
@@ -198,12 +242,16 @@ fun UpdateDialog(
                     TvButton(
                         label = "Allow Unknown Apps",
                         selected = true,
-                        onClick = { AppUpdater.openUnknownSourcesSettings(context) },
+                        onClick = {
+                            if (!AppUpdater.openUnknownSourcesSettings(context)) {
+                                errorMsg = "Could not open System Settings automatically. Open Android TV Settings → Apps → Security & restrictions → Unknown sources, enable M. ASSAHTOUT TV, then choose Retry Install."
+                            }
+                        },
                         modifier = Modifier.focusRequester(primaryFocus)
                     )
                     TvButton(
                         label = "Retry Install",
-                        onClick = { downloadedApk?.let(::triggerInstall) }
+                        onClick = { downloadedApk?.let { triggerInstall(it) } }
                     )
                 } else {
                     TvButton(

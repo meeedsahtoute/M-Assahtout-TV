@@ -94,10 +94,10 @@ jobs:
       - name: Prepare release signing keystore
         run: |
           if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
-            echo "Using repository keystore secret"
+            echo "Using persistent repository keystore secret"
             echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/release.keystore
           else
-            echo "Generating self-signed keystore (CI default)"
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not configured — generating an ephemeral keystore for this CI run. Future in-app OTA updates will hit a signature mismatch until ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD are saved in GitHub Secrets."
             keytool -genkeypair -v \
               -keystore android/release.keystore \
               -storepass "${ANDROID_KEYSTORE_PASSWORD:-assahtout123}" \
@@ -133,8 +133,8 @@ jobs:
           APK_SRC=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
           echo "Found APK: $APK_SRC"
           cp "$APK_SRC" dist/M-Assahtout-TV.apk
-          # Verify signature and both ABI .so files are present
-          "${ANDROID_SDK_ROOT}/build-tools/35.0.0/apksigner" verify --verbose dist/M-Assahtout-TV.apk
+          # Verify signature, certificate digest, and both ABI .so files are present
+          "${ANDROID_SDK_ROOT}/build-tools/35.0.0/apksigner" verify --verbose --print-certs dist/M-Assahtout-TV.apk
           echo "── ABI check ──"
           unzip -l dist/M-Assahtout-TV.apk | grep libassahtout_core
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)

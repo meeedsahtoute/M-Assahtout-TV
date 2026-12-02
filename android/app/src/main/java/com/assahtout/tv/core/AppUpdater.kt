@@ -1,7 +1,12 @@
 package com.assahtout.tv.core
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -18,6 +23,14 @@ data class ApkDownloadProgress(
     val downloadedBytes: Long = 0L,
     val totalBytes: Long = 0L
 )
+
+sealed interface ApkInstallResult {
+    data object Launched : ApkInstallResult
+    data object MissingPermission : ApkInstallResult
+    data class SignatureMismatch(val message: String) : ApkInstallResult
+    data class InvalidApk(val message: String) : ApkInstallResult
+    data class LaunchFailed(val message: String) : ApkInstallResult
+}
 
 object AppUpdater {
     private const val ALLOWED_DOWNLOAD_PREFIX =
@@ -70,37 +83,138 @@ object AppUpdater {
         }
 
     fun openUnknownSourcesSettings(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${context.packageName}")
-                ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
+        val packageUri = Uri.parse("package:${context.packageName}")
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                add(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, packageUri))
+            }
+            add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+            add(Intent(Settings.ACTION_SECURITY_SETTINGS))
+        }
+        for (intent in candidates) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val launched = runCatching {
                 context.startActivity(intent)
                 true
             }.getOrDefault(false)
-        } else {
-            false
+            if (launched) return true
         }
+        return false
     }
 
-    fun launchApkInstaller(context: Context, apkFile: File): Boolean {
-        if (!apkFile.exists()) return false
-        val uri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+    private fun extractCertDigests(pkgInfo: PackageInfo?): Set<String> {
+        if (pkgInfo == null) return emptySet()
+        val sigs: Array<Signature> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = pkgInfo.signingInfo ?: return emptySet()
+            signingInfo.apkContentsSigners
+                ?.takeIf { it.isNotEmpty() }
+                ?: signingInfo.signingCertificateHistory
+                ?: emptyArray()
         } else {
-            Uri.fromFile(apkFile)
+            @Suppress("DEPRECATION")
+            pkgInfo.signatures ?: emptyArray()
         }
+        val md = MessageDigest.getInstance("SHA-256")
+        return sigs.map { sig ->
+            md.reset()
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readInstalledPackageInfo(pm: PackageManager, packageName: String): PackageInfo? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val flags = PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+            pm.getPackageInfo(packageName, flags)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+        }
+    }.getOrNull()
+
+    @Suppress("DEPRECATION")
+    private fun readArchivePackageInfo(pm: PackageManager, apkPath: String): PackageInfo? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val flags = PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+            pm.getPackageArchiveInfo(apkPath, flags)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
+        }
+    }.getOrNull()
+
+    fun launchApkInstaller(context: Context, apkFile: File): ApkInstallResult {
+        if (!apkFile.exists() || !apkFile.isFile || apkFile.length() <= 0L) {
+            return ApkInstallResult.InvalidApk(
+                "Downloaded APK file is missing or empty. Please retry the download."
+            )
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !canInstallUnknownApps(context)) {
+            return ApkInstallResult.MissingPermission
+        }
+
+        val pm = context.packageManager
+        val installedDigests = extractCertDigests(readInstalledPackageInfo(pm, context.packageName))
+        val archiveInfo = readArchivePackageInfo(pm, apkFile.absolutePath)
+        if (archiveInfo != null) {
+            if (!archiveInfo.packageName.isNullOrBlank() && archiveInfo.packageName != context.packageName) {
+                return ApkInstallResult.SignatureMismatch(
+                    "Downloaded APK belongs to a different package (${archiveInfo.packageName}) and cannot upgrade this installation."
+                )
+            }
+            val archiveDigests = extractCertDigests(archiveInfo)
+            if (installedDigests.isNotEmpty() && archiveDigests.isNotEmpty() &&
+                installedDigests.intersect(archiveDigests).isEmpty()
+            ) {
+                return ApkInstallResult.SignatureMismatch(
+                    "Update APK uses a different signing certificate than the installed app (CI release keystore mismatch). Uninstall the current version once before installing this release."
+                )
+            }
+        }
+
+        val uri: Uri = try {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+        } catch (e: IllegalArgumentException) {
+            return ApkInstallResult.LaunchFailed(
+                "Unable to share update APK with Android PackageInstaller (FileProvider path not configured for ${apkFile.parent ?: "cache"})."
+            )
+        }
+
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            clipData = ClipData.newRawUri(null, uri)
         }
-        return runCatching {
+
+        val resolved = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        for (info in resolved) {
+            runCatching {
+                context.grantUriPermission(
+                    info.activityInfo.packageName,
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+        }
+
+        return try {
             context.startActivity(intent)
-            true
-        }.getOrDefault(false)
+            ApkInstallResult.Launched
+        } catch (_: SecurityException) {
+            ApkInstallResult.MissingPermission
+        } catch (_: ActivityNotFoundException) {
+            ApkInstallResult.LaunchFailed(
+                "No Android package installer was found on this TV device to open the APK."
+            )
+        } catch (e: Exception) {
+            val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "unknown error"
+            ApkInstallResult.LaunchFailed(
+                "Could not launch Android TV installer ($detail). Verify storage and unknown-apps permission."
+            )
+        }
     }
 
     suspend fun downloadApkWithProgress(
@@ -111,8 +225,8 @@ object AppUpdater {
         runCatching {
             val url = info.apkUrl?.takeIf { it.startsWith(ALLOWED_DOWNLOAD_PREFIX) }
                 ?: error("Invalid release download URL")
-            val dest = File(context.cacheDir, "M-Assahtout-TV-Update.apk")
-            val part = File(context.cacheDir, "M-Assahtout-TV-Update.apk.part")
+            val dest = File(context.cacheDir, "M-Assahtout-TV.apk")
+            val part = File(context.cacheDir, "M-Assahtout-TV.apk.part")
             part.delete()
 
             val client = AppRuntime.okHttpClient(context).newBuilder()

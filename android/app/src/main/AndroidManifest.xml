@@ -14,6 +14,16 @@
     <!-- In-app APK updater -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+        <intent>
+            <action android:name="android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES" />
+        </intent>
+    </queries>
+
     <!--
         CRITICAL for Google TV / Android TV installation:
         Without required="false", Google Play & sideload tools treat the app
