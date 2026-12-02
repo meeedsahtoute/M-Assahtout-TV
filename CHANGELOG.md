@@ -2,6 +2,12 @@
 
 All notable changes to **M. ASSAHTOUT TV** are documented in this file.
 
+## [1.2.6] - 2026-12-02
+
+### Fixed
+- **Desktop `Skip silence` Filter**: Replaced silent property writes with labeled libmpv `af add @skipsilence:lavfi=[silenceremove=stop_periods=-1:stop_duration=0.3:stop_threshold=-30dB:detection=peak]` / `af remove @skipsilence` commands, logged mpv return codes and active `af` readback, and re-applied the filter in `MpvEvent::FileLoaded`.
+- **Android TV In-App Updater & Installer**: Fixed release lookup to prioritize `android-tv-v*` releases with valid `.apk` assets over `/releases/latest`, bypassed OkHttp disk cache during APK downloads, validated `PK` ZIP magic bytes and byte counts before launch, and added `ACTION_INSTALL_PACKAGE` fallback in `AppUpdater` and `<queries>`.
+
 ## [1.2.5] - 2026-12-02
 
 ### Fixed
