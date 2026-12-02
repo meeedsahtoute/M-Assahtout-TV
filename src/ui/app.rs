@@ -1960,6 +1960,10 @@ impl AppView {
             return;
         }
         if k == "escape" {
+            if self.main_view.read(cx).summary_open() {
+                self.main_view.update(cx, |v, cx| v.close_summary(cx));
+                return;
+            }
             let p = player(cx);
             if p.read(cx).search_open {
                 p.update(cx, |pl, cx| pl.set_search_open(false, cx));
@@ -2142,7 +2146,8 @@ impl AppView {
         if k == "space" {
             self.space_down = true;
         }
-        let handled = p.update(cx, |pl: &mut Player, cx| {
+        let mut summary_key = false;
+ let handled = p.update(cx, |pl: &mut Player, cx| {
             let handled = match (playback_key, m.shift) {
                 ("space", _) => {
                     // acted on at release (tap) or while held (2x)
@@ -2161,7 +2166,11 @@ impl AppView {
                     cx.notify();
                     true
                 }
-                ("j", false) => {
+                ("s", true) => {
+ summary_key = true;
+ true
+ }
+ ("j", false) => {
                     pl.seek_by(-10.0);
                     true
                 }
@@ -2241,7 +2250,11 @@ impl AppView {
             cx.notify();
             handled
         });
-        if handled {
+        if summary_key {
+ let v = self.main_view.clone();
+ v.update(cx, |v, cx| v.toggle_summary(cx));
+ }
+ if handled {
             return;
         }
         match (k, m.shift) {
@@ -2265,6 +2278,9 @@ impl AppView {
                 }
             }
             ("n", true) => play_next(window, cx),
+            ("s", true) if matches!(self.route, Route::Watch { .. }) => {
+                self.main_view.update(cx, |v, cx| v.toggle_summary(cx));
+            }
             _ => {}
         }
     }

@@ -78,6 +78,7 @@ impl SettingsPage {
             ("captions_lang", s.captions_lang.clone(), "en", |s, v| s.captions_lang = v),
             ("sb_min", format!("{}", s.sb_min_duration), "0", |s, v| s.sb_min_duration = v.parse().unwrap_or(0.0)),
             ("sb_user_id", s.sb_user_id.clone(), "Paste your private user ID", |s, v| s.sb_user_id = v),
+ ("gemini_key", s.gemini_api_key.clone(), "Paste your Gemini API key (aistudio.google.com/apikey)", |s, v| s.gemini_api_key = v),
         ];
         let mut inputs = Vec::new();
         let mut subs = Vec::new();
@@ -1006,6 +1007,16 @@ impl SettingsPage {
 
     fn network(&self, cx: &mut Context<Self>) -> Div {
         let s = store::settings_snapshot();
+        let gemini_mask = {
+            let k = s.gemini_api_key.trim();
+            let count = k.chars().count();
+            if count >= 4 {
+                let tail: String = k.chars().skip(count - 4).collect();
+                Some(format!("···{tail}"))
+            } else {
+                None
+            }
+        };
         card(cx)
             .child(row(
                 "Playback client",
@@ -1067,6 +1078,28 @@ impl SettingsPage {
                 })
                 .detach();
             }), cx))
+        .child(div().pt_2())
+        .child(row(
+            "Gemini API key",
+            &match &gemini_mask {
+                Some(m) => format!("AI Summary is ready — key {m}. Stored only on this computer"),
+                None => "Needed for AI Summary (Gemini). Create a free key at aistudio.google.com/apikey".to_string(),
+            },
+            text_field(&self.input("gemini_key"), 360., cx),
+            cx,
+        ))
+        .child(row(
+            "Summary language",
+            "Language Gemini writes the AI Summary in. Darija is natural Moroccan Darija in Arabic script",
+            segmented(
+                "sumlang",
+                &crate::summary::LANGUAGES.iter().map(|l| (l.to_string(), *l)).collect::<Vec<_>>(),
+                crate::summary::normalize_language(&s.summary_language).to_string(),
+                |s, v| s.summary_language = v,
+                cx,
+            ),
+            cx,
+        ))
     }
 
     fn downloads(&self, cx: &mut Context<Self>) -> Div {

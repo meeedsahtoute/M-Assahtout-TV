@@ -7,7 +7,7 @@ use crate::api::services;
 use crate::store;
 use crate::ui::app::{Route, UiState, navigate, open_menu};
 use crate::ui::cards::download_menu_items;
-use crate::ui::{icon, icon_button, pal};
+use crate::ui::{blocking, icon, icon_button, pal};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::*;
 use gpui_kit::prelude::*;
@@ -95,6 +95,11 @@ pub struct PlayerView {
     hover_annotation: Option<String>,
     search_input: Option<(Entity<InputState>, Subscription)>,
     search_was_open: bool,
+    /// AI Summary (Gemini): the overlay, its state and the video it belongs to
+    summary_open: bool,
+    summary_loading: bool,
+    summary: Option<Result<String, String>>,
+    summary_video: Option<String>,
     _sub: Subscription,
 }
 
@@ -127,6 +132,10 @@ impl PlayerView {
             hover_annotation: None,
             search_input: None,
             search_was_open: false,
+            summary_open: false,
+            summary_loading: false,
+            summary: None,
+            summary_video: None,
             _sub: sub,
         }
     }
@@ -678,6 +687,18 @@ impl Render for PlayerView {
 
         if self.player.read(cx).show_stats {
             root = root.child(self.render_stats(cx));
+        }
+        // the summary belongs to one video: switching videos closes it
+        if self.summary_open {
+            let current = self.player.read(cx).video.as_ref().map(|v| v.id.clone());
+            if current != self.summary_video {
+                self.summary_open = false;
+                self.summary_loading = false;
+                self.summary = None;
+            }
+        }
+        if self.summary_open {
+            root = root.child(self.render_summary(cx));
         }
         if !show {
             // the controls faded out under a still pointer: no hover-out comes for them
@@ -1491,6 +1512,13 @@ impl PlayerView {
                     this.poke(cx);
                 })))
             })
+            .when(!self.mini && !self.pip, |d| {
+                d.child(
+                    ctl_btn("c-summary", "sparkles")
+                        .tooltip(|window, cx| component::tooltip::Tooltip::new(format!("{} (Shift+S)", translate("AI Summary"))).build(window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_summary(cx))),
+                )
+            })
             .child(ctl_btn("c-settings", "settings").on_click(cx.listener(|this, _, _, cx| {
                 // a mouse-down here already closed an open menu (outside click); don't reopen it
                 let just_closed = this.menu_closed_at.elapsed() < std::time::Duration::from_millis(400);
@@ -1592,6 +1620,49 @@ impl PlayerView {
     }
 
     /// The "Stats for nerds" panel; refreshes itself every second while open.
+
+    // ───── AI Summary (Gemini) ─────
+
+    /// Opens the summary overlay and asks Gemini unless a cached one is in hand.
+    pub fn open_summary(&mut self, force: bool, cx: &mut Context<Self>) {
+        let Some(video) = self.player.read(cx).video.clone() else {
+            crate::ui::toast(cx, translate("Open a video first to summarise it"));
+            return;
+        };
+        self.summary_open = true;
+        self.summary_loading = true;
+        self.summary_video = Some(video.id.clone());
+        self.summary = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = blocking(move || crate::summary::summarize_video(&video.id, &video.title, force)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.summary = Some(result);
+                this.summary_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn close_summary(&mut self, cx: &mut Context<Self>) {
+        self.summary_open = false;
+        self.summary_loading = false;
+        cx.notify();
+    }
+
+    pub fn summary_open(&self) -> bool {
+        self.summary_open
+    }
+
+    /// Shift+S: opens it, or closes it when already open.
+    pub fn toggle_summary(&mut self, cx: &mut Context<Self>) {
+        if self.summary_open {
+            self.close_summary(cx);
+        } else {
+            self.open_summary(false, cx);
+        }
+    }
     fn render_stats(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.player.read(cx).stats();
         if self.stats_tick.is_none() {
@@ -1656,6 +1727,140 @@ impl PlayerView {
                     .child(div().flex_1().text_color(hsla(0., 0., 1., 0.85)).child(v))
             }))
             .with_animation("stats-in", Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()), |d, t| d.opacity(t))
+    }
+
+
+    /// Cobalt-styled AI Summary modal: spinner, RTL-aware body, Copy and Regenerate.
+    fn render_summary(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings = store::settings_snapshot();
+        let language = crate::summary::normalize_language(&settings.summary_language);
+        let rtl = crate::summary::is_rtl_language(language);
+        let body = match &self.summary {
+            None => String::new(),
+            Some(Ok(text)) => text.clone(),
+            Some(Err(err)) => err.clone(),
+        };
+        let failed = matches!(&self.summary, Some(Err(_)));
+        let loading = self.summary_loading;
+        let text_color = if failed { rgb(0xff6b6b) } else { white() };
+        let copy_text = body.clone();
+        div()
+            .id("ai-summary")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(hsla(0., 0., 0.06, 0.86))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .w(relative(0.78))
+                    .max_w(px(760.))
+                    .h(relative(0.82))
+                    .p_6()
+                    .rounded_xl()
+                    .bg(rgb(0x272727))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(white()).child("AI Summary"))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(hsla(0., 0., 1., 0.6))
+                                            .child(format!("Gemini • {language} • Shift+S")),
+                                    ),
+                            )
+                            .child(
+                                icon_button("summary-close", "x", cx)
+                                    .on_click(cx.listener(|this, _, _, cx| this.close_summary(cx))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("ai-summary-body")
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .when(rtl, |d| d.text_right())
+                            .text_color(text_color)
+                            .text_sm()
+                            .line_height(px(22.))
+                            .child(if loading {
+                                translate("Summarising this video with Gemini…").to_string()
+                            } else {
+                                body.clone()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("summary-copy")
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .h_8()
+                                    .px_3()
+                                    .rounded_full()
+                                    .bg(hsla(0., 0., 1., 0.14))
+                                    .hover(|s| s.bg(hsla(0., 0., 1., 0.24)))
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(white())
+                                    .child(icon("copy").size_4().text_color(white()))
+                                    .child(translate("Copy"))
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        crate::ui::copy_to_clipboard(copy_text.clone(), cx);
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("summary-regen")
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .h_8()
+                                    .px_3()
+                                    .rounded_full()
+                                    .bg(hsla(0., 0., 1., 0.14))
+                                    .hover(|s| s.bg(hsla(0., 0., 1., 0.24)))
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(white())
+                                    .child(icon("refresh-cw").size_4().text_color(white()))
+                                    .child(translate("Regenerate"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if !this.summary_loading {
+                                            this.open_summary(true, cx);
+                                        }
+                                    })),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(hsla(0., 0., 1., 0.5))
+                                    .child(translate("Esc to close")),
+                            ),
+                    ),
+            )
+            .with_animation("summary-in", Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()), |d, t| d.opacity(t))
     }
 
     fn render_menu(&mut self, menu: Menu, cx: &mut Context<Self>) -> impl IntoElement {

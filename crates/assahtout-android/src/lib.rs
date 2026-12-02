@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use assahtout_core::api::{auth, http, innertube, json as yt_json, services, streams, types::*, web};
-use assahtout_core::{feed, highlights, import, links, proxy, recommend, store, transcript};
+use assahtout_core::{feed, highlights, import, links, proxy, recommend, store, summary, transcript};
 
 const UPDATE_REPO: &str = "meeedsahtoute/M-Assahtout-TV";
 
@@ -1594,6 +1594,22 @@ pub extern "system" fn Java_com_assahtout_tv_core_NativeBridge_nativeSearchTrans
     })
 }
 
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_assahtout_tv_core_NativeBridge_nativeSummarizeVideo(
+    mut env: JNIEnv,
+    _cls: JClass,
+    video_id: JString,
+    title: JString,
+    force_refresh: jboolean,
+) -> jstring {
+    let id = req_str(&mut env, video_id);
+    let video_title = req_str(&mut env, title);
+    let force = force_refresh != 0;
+    jni_json(&mut env, || {
+        summary::summarize_video(&id, &video_title, force).map_err(|e| anyhow!("{e}"))
+    })
+}
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_assahtout_tv_core_NativeBridge_nativeGetAuthStatus(
     mut env: JNIEnv,

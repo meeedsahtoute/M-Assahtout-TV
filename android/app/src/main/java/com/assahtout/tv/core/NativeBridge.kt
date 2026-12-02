@@ -76,6 +76,7 @@ object NativeBridge {
     private external fun nativeSetChannelSkipSilence(channelId: String, skip: Boolean): String
     private external fun nativeFetchTranscript(captionsJson: String, preferredLang: String): String
     private external fun nativeSearchTranscript(segmentsJson: String, query: String): String
+    private external fun nativeSummarizeVideo(videoId: String, title: String, forceRefresh: Boolean): String
     private external fun nativeGetAuthStatus(): String
     private external fun nativeStartTvLogin(): String
     private external fun nativePollTvLogin(deviceCodeJson: String): String
@@ -262,6 +263,13 @@ object NativeBridge {
         query: String
     ): Result<List<TranscriptSearchHitDto>> =
         callNative { nativeSearchTranscript(json.encodeToString(segments), query) }
+
+    /**
+     * Gemini-backed AI summary for [videoId]. Cached per (video, language) in SQLite;
+     * pass [forceRefresh] to spend quota again on purpose ("Regenerate").
+     */
+    suspend fun summarizeVideo(videoId: String, title: String, forceRefresh: Boolean = false): Result<String> =
+        callNative { nativeSummarizeVideo(videoId, title, forceRefresh) }
 
     suspend fun getAuthStatus(): Result<AuthStatusDto> =
         callNative { nativeGetAuthStatus() }

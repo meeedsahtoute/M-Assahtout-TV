@@ -19,6 +19,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,6 +75,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -186,6 +190,12 @@ fun PlayerScreen(
     var lyricsLoading by remember(currentVideo.id) { mutableStateOf(false) }
     var lyricsResult by remember(currentVideo.id) { mutableStateOf<LyricsResult?>(null) }
 
+    // AI Summary (Gemini) — one modal, regenerated on demand
+    var summaryOpen by remember(currentVideo.id) { mutableStateOf(false) }
+    var summaryLoading by remember(currentVideo.id) { mutableStateOf(false) }
+    var summaryText by remember(currentVideo.id) { mutableStateOf<String?>(null) }
+    var summaryError by remember(currentVideo.id) { mutableStateOf<String?>(null) }
+
     var sleepOption by remember { mutableStateOf(SleepOption.OFF) }
     var sleepDeadlineMs by remember { mutableLongStateOf(0L) }
     var sleepRemainingSecs by remember { mutableIntStateOf(0) }
@@ -200,12 +210,41 @@ fun PlayerScreen(
     val lyricsFocus = remember { FocusRequester() }
     val sleepDialogFocus = remember { FocusRequester() }
     val sleepOverlayFocus = remember { FocusRequester() }
+    val summaryCloseFocus = remember { FocusRequester() }
     val lyricsListState = rememberLazyListState()
     val accent = MaterialTheme.colorScheme.primary
 
     fun touchHud() {
         hudVisible = true
         lastInteraction = System.currentTimeMillis()
+    }
+
+    fun requestSummary(force: Boolean) {
+        summaryOpen = true
+        summaryLoading = true
+        summaryError = null
+        drawerOpen = false
+        searchOpen = false
+        lyricsOpen = false
+        hudVisible = false
+        scope.launch {
+            NativeBridge.summarizeVideo(currentVideo.id, currentVideo.title, force).fold(
+                onSuccess = { text ->
+                    summaryText = text
+                    summaryLoading = false
+                },
+                onFailure = { err ->
+                    summaryError = err.message ?: "Could not build the summary"
+                    summaryLoading = false
+                }
+            )
+        }
+    }
+
+    fun closeSummary() {
+        summaryOpen = false
+        summaryLoading = false
+        touchHud()
     }
 
     fun toggleLyrics() {
@@ -632,6 +671,14 @@ fun PlayerScreen(
                     if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
                         sleepDialogOpen = false
                         touchHud()
+                        return@onKeyEvent true
+                    }
+                    return@onKeyEvent false
+                }
+                if (summaryOpen) {
+                    if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
+                        closeSummary()
+                        runCatching { quickRowFocus.requestFocus() }
                         return@onKeyEvent true
                     }
                     return@onKeyEvent false
@@ -1168,7 +1215,18 @@ fun PlayerScreen(
                                             )
                                         }
                                     }
-                                    item(key = "osd_captions", contentType = "osd_btn") {
+                                    item(key = "osd_summary", contentType = "osd_btn") {
+                                    TvCircleIconButton(
+                                        icon = TvIcons.Bolt,
+                                        label = "AI Summary",
+                                        selected = summaryOpen,
+                                        onClick = {
+                                            touchHud()
+                                            requestSummary(false)
+                                        }
+                                    )
+                                }
+                                item(key = "osd_captions", contentType = "osd_btn") {
                                         TvCircleIconButton(
                                             icon = TvIcons.Captions,
                                             label = if (pState.captionsLang != null) "CC: ${pState.captionsLang}" else "Captions",
@@ -1911,7 +1969,113 @@ fun PlayerScreen(
                     }
                 }
 
-                // 8. Cobalt Sleep Timer Selector Dialog
+                // 8. AI Summary (Gemini) modal
+            if (summaryOpen) {
+                val rtl = settings.summaryLanguage.equals("Darija", true) || settings.summaryLanguage.equals("Arabic", true)
+                val bodyAlign = if (rtl) TextAlign.Right else TextAlign.Start
+                LaunchedEffect(summaryOpen) { runCatching { summaryCloseFocus.requestFocus() } }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(52f)
+                        .background(Color(0xE60F0F0F))
+                        .pointerInput(Unit) { detectTapGestures { } },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth(0.8f)
+                            .fillMaxHeight(0.82f)
+                            .background(Color(0xFF272727), RoundedCornerShape(20.dp))
+                            .padding(28.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "AI Summary",
+                                    color = StColors.TextPrimary,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Gemini · ${settings.summaryLanguage}" + if (rtl) " · RTL" else "",
+                                    color = StColors.TextSecondary,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            TvButton(label = "Close", onClick = { closeSummary() })
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = if (rtl) Alignment.TopEnd else Alignment.TopStart
+                        ) {
+                            when {
+                                summaryLoading -> Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(color = StColors.TextPrimary, strokeWidth = 3.dp)
+                                    Text(
+                                        text = "Summarising this video with Gemini…",
+                                        color = StColors.TextPrimary,
+                                        fontSize = 16.sp
+                                    )
+                                }
+
+                                summaryError != null -> Text(
+                                    text = summaryError ?: "",
+                                    color = Color(0xFFFF6B6B),
+                                    fontSize = 16.sp,
+                                    lineHeight = 24.sp
+                                )
+
+                                else -> Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = summaryText ?: "",
+                                        color = StColors.TextPrimary,
+                                        fontSize = 17.sp,
+                                        lineHeight = 28.sp,
+                                        textAlign = bodyAlign,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TvButton(
+                                label = "Regenerate",
+                                onClick = {
+                                    if (!summaryLoading) requestSummary(true)
+                                },
+                                modifier = Modifier.focusRequester(summaryCloseFocus)
+                            )
+                            Text(
+                                text = "Cached on this TV until you regenerate",
+                                color = StColors.TextSecondary,
+                                fontSize = 12.sp,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 9. Cobalt Sleep Timer Selector Dialog
                 if (sleepDialogOpen) {
                     Box(
                         modifier = Modifier

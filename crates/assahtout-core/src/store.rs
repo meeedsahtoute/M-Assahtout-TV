@@ -135,6 +135,11 @@ pub struct Settings {
     pub aspect_mode: String,
     /// keep page scrollbars on screen instead of showing them on hover
     pub always_scrollbars: bool,
+    // AI video summaries (Google Gemini)
+    /// Empty until the user pastes one in Settings or through the Companion page.
+    pub gemini_api_key: String,
+    /// "Darija" | "Arabic" | "English" | "French"
+    pub summary_language: String,
 }
 
 impl Default for Settings {
@@ -247,6 +252,8 @@ impl Default for Settings {
             double_click_fullscreen: true,
             original_audio: true,
             hover_preview: true,
+            gemini_api_key: String::new(),
+            summary_language: "Darija".into(),
         }
     }
 }
@@ -529,7 +536,8 @@ const TABLES: &str = "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value
      CREATE TABLE IF NOT EXISTS feed_cache (channel_id TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
      CREATE TABLE IF NOT EXISTS channel_speed (channel_id TEXT PRIMARY KEY, speed REAL NOT NULL);
      CREATE TABLE IF NOT EXISTS channel_audio_prefs (channel_id TEXT PRIMARY KEY, skip_silence INTEGER NOT NULL DEFAULT 0);
-     CREATE TABLE IF NOT EXISTS saved_playlists (playlist_id TEXT PRIMARY KEY, json TEXT NOT NULL, added_at INTEGER NOT NULL);";
+     CREATE TABLE IF NOT EXISTS saved_playlists (playlist_id TEXT PRIMARY KEY, json TEXT NOT NULL, added_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS video_summaries (video_id TEXT NOT NULL, language TEXT NOT NULL, summary TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(video_id, language));";
 
 /// Opens the database and checks it. A damaged one (its pages no longer agree
 /// with each other, so lookups can return another row's data) is rebuilt from
@@ -668,6 +676,33 @@ pub fn kv_get(key: &str) -> Option<String> {
 
 pub fn kv_set(key: &str, v: &str) {
     let _ = save_setting_json(key, &v);
+}
+
+// ───────────────────────── AI summary cache ─────────────────────────
+
+/// Cached Gemini summary for one (video, language) pair. None when not stored yet.
+pub fn summary_cache_get(video_id: &str, language: &str) -> Option<String> {
+    if video_id.trim().is_empty() {
+        return None;
+    }
+    let conn = db().lock();
+    let mut st = conn
+        .prepare("SELECT summary FROM video_summaries WHERE video_id = ?1 AND language = ?2")
+        .ok()?;
+    st.query_row([video_id, language], |r| r.get::<_, String>(0)).ok()
+}
+
+/// Stores a summary so reopening the video costs zero API quota.
+pub fn summary_cache_put(video_id: &str, language: &str, summary: &str) {
+    if video_id.trim().is_empty() || summary.trim().is_empty() {
+        return;
+    }
+    let conn = db().lock();
+    let _ = conn.execute(
+        "INSERT INTO video_summaries (video_id, language, summary, created_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(video_id, language) DO UPDATE SET summary = excluded.summary, created_at = excluded.created_at",
+        rusqlite::params![video_id, language, summary, chrono::Utc::now().timestamp()],
+    );
 }
 
 // ───────────────────────── subscriptions & profiles ─────────────────────────

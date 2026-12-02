@@ -169,6 +169,40 @@ pub fn post_json_status(url: &str, body: &Value, headers: &[(&str, &str)]) -> Re
     let text = resp.body_mut().read_to_string().unwrap_or_default();
     Ok((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
 }
+/// POST returning status and JSON even on error codes, with an explicit timeout.
+/// Used by the AI summary engine, which must fail fast instead of hanging.
+pub fn post_json_timeout(
+    url: &str,
+    body: &Value,
+    headers: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<(u16, Value)> {
+    let settings = crate::store::settings_snapshot();
+    let family = if settings.ipv4_only {
+        IpFamily::Ipv4Only
+    } else {
+        IpFamily::Any
+    };
+    let mut builder = ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .http_status_as_error(false)
+        .user_agent(BROWSER_UA)
+        .ip_family(family);
+    if !settings.proxy.trim().is_empty() {
+        if let Ok(proxy) = ureq::Proxy::new(&settings.proxy) {
+            builder = builder.proxy(Some(proxy));
+        }
+    }
+    let agent = builder.build().new_agent();
+    let mut req = agent.post(url).header("Content-Type", "application/json");
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let mut resp = req.send(serde_json::to_vec(body)?).with_context(|| format!("POST {url}"))?;
+    let status = resp.status().as_u16();
+    let text = resp.body_mut().read_to_string().unwrap_or_default();
+    Ok((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
+}
 
 /// Streaming download to a writer with progress callback (downloaded, total).
 pub fn download_to(

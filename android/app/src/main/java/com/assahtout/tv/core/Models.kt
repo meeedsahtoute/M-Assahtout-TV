@@ -108,7 +108,9 @@ data class SettingsDto(
     @SerialName("hover_preview") val hoverPreview: Boolean = true,
     val annotations: Boolean = true,
     @SerialName("aspect_mode") val aspectMode: String = "original",
-    @SerialName("always_scrollbars") val alwaysScrollbars: Boolean = false
+    @SerialName("always_scrollbars") val alwaysScrollbars: Boolean = false,
+    @SerialName("gemini_api_key") val geminiApiKey: String = "",
+    @SerialName("summary_language") val summaryLanguage: String = "Darija"
 )
 
 @Immutable

@@ -162,7 +162,34 @@ class CompanionServer(
                         }
                     )
                 }
-                method == "GET" && path == "/api/export-backup" -> {
+                method == "POST" && path == "/api/set-gemini-config" -> {
+ val raw = bodyBytes.toString(StandardCharsets.UTF_8)
+ val key = extractTextPayload(bodyBytes, contentType, "key").trim()
+ val language = extractTextPayload(bodyBytes, contentType, "language").trim()
+ if (key.isBlank() && language.isBlank() && raw.isNotBlank()) {
+ writeJson(output, 400, """{"ok":false,"error":"Send an API key and/or a summary language"}""")
+ } else {
+ val current = NativeBridge.getSettings().getOrNull()
+ if (current == null) {
+ writeJson(output, 500, """{"ok":false,"error":"Could not read the TV settings"}""")
+ } else {
+ val next = current.copy(
+ geminiApiKey = if (key.isBlank()) current.geminiApiKey else key,
+ summaryLanguage = if (language.isBlank()) current.summaryLanguage else language
+ )
+ NativeBridge.updateSettings(next).fold(
+ onSuccess = { saved ->
+ val body = """{"ok":true,"hasKey":${saved.geminiApiKey.isNotBlank()},"language":${NativeBridge.json.encodeToString(saved.summaryLanguage)}}"""
+ writeJson(output, 200, body)
+ },
+ onFailure = { e ->
+ writeJson(output, 400, """{"ok":false,"error":${NativeBridge.json.encodeToString(e.message ?: "Could not save")}}""")
+ }
+ )
+ }
+ }
+ }
+ method == "GET" && path == "/api/export-backup" -> {
                     val res = NativeBridge.exportBackupJson()
                     res.fold(
                         onSuccess = { jsonStr ->
@@ -206,6 +233,7 @@ class CompanionServer(
                     return URLDecoder.decode(kv[1], "UTF-8")
                 }
             }
+            return ""
         }
         return raw
     }
@@ -277,6 +305,21 @@ class CompanionServer(
     <div id="subMsg" class="msg"></div>
   </div>
 
+
+<div class="card">
+  <h2>AI Summary (Gemini)</h2>
+  <p class="sub">Paste a free Google AI Studio API key (aistudio.google.com/apikey) so the TV can summarise any video in Darija, Arabic, English or French.</p>
+  <input id="gemKey" type="text" placeholder="AIza..." autocomplete="off" spellcheck="false"/>
+  <select id="gemLang" style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #323244;background:#0d0d12;color:#fff;font-size:0.95rem;margin-top:10px;">
+    <option value="Darija">Darija (الدارجة)</option>
+    <option value="Arabic">Arabic (العربية)</option>
+    <option value="English">English</option>
+    <option value="French">Français</option>
+  </select>
+  <button onclick="saveGemini()">Save on TV</button>
+  <div id="gemMsg" class="msg"></div>
+</div>
+
 <script>
 async function refreshStatus() {
   try {
@@ -295,6 +338,20 @@ async function sendUrl() {
   const r = await fetch('/api/open-url', { method:'POST', body:url }).then(x => x.json());
   el.className = r.ok ? 'msg' : 'msg err';
   el.textContent = r.ok ? 'Opened ' + r.kind + ' (' + r.id + ') on TV!' : r.error;
+}
+
+async function saveGemini() {
+  const el = document.getElementById('gemMsg');
+  const key = document.getElementById('gemKey').value.trim();
+  const language = document.getElementById('gemLang').value;
+  if (!key) { el.className = 'msg err'; el.textContent = 'Paste your Gemini API key first'; return; }
+  el.className = 'msg';
+  el.textContent = 'Saving…';
+  const body = new URLSearchParams({ key: key, language: language });
+  const r = await fetch('/api/set-gemini-config', { method: 'POST', body: body }).then(x => x.json());
+  el.className = r.ok ? 'msg' : 'msg err';
+  el.textContent = r.ok ? 'Saved on TV: key configured, summaries in ' + r.language : r.error;
+  if (r.ok) document.getElementById('gemKey').value = '';
 }
 
 async function uploadCookies() {
