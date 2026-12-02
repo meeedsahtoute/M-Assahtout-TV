@@ -2,6 +2,11 @@
 
 All notable changes to **M. ASSAHTOUT TV** are documented in this file.
 
+## [1.2.5] - 2026-12-02
+
+### Fixed
+- **Desktop `Skip silence` Filter**: Replaced silent `set_property_string("af", ...)` calls with labeled libmpv `af add @skipsilence:lavfi=[silenceremove=stop_periods=-1:stop_duration=0.3:stop_threshold=-30dB:detection=peak]` / `af remove @skipsilence` commands, added return-code and active-`af` readback logging, ensured re-application in `MpvEvent::FileLoaded`, and removed dead `silencedetect` speed-override logic.
+
 ## [1.2.4] - 2026-12-02
 
 ### Fixed
