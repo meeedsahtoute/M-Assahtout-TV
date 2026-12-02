@@ -14,7 +14,12 @@ use std::time::Duration;
 pub const LANGUAGES: [&str; 4] = ["Darija", "Arabic", "English", "French"];
 
 const API_ROOT: &str = "https://generativelanguage.googleapis.com/v1beta/models";
-const MODELS: [&str; 2] = ["gemini-3.8-flash", "gemini-2.5-flash"];
+const MODELS: [&str; 4] = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash",
+    "gemini-2.5-flash-lite",
+];
 /// Gemini answers well inside 25s; anything slower is treated as a network fault.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 /// Long videos get their opening, middle and conclusion kept, up to this budget.
@@ -151,7 +156,61 @@ fn post_model(model: &str, key: &str, prompt: &str) -> Result<(u16, Value), Stri
         .map_err(|e| format!("Could not reach Google Gemini: {e:#}. Check the connection or the proxy setting."))
 }
 
-/// Tries each configured Gemini model in order, falling back on HTTP 404/503.
+/// Picks a text-generation model ID from `GET /v1beta/models`, preferring `flash`
+/// and excluding embedding/image/video-generation models.
+fn select_discovered_model(body: &Value) -> Option<String> {
+    let models = body.get("models")?.as_array()?;
+    let mut fallback: Option<String> = None;
+    for entry in models {
+        let supports_generate = entry
+            .get("supportedGenerationMethods")
+            .and_then(Value::as_array)
+            .is_some_and(|methods| {
+                methods.iter().any(|m| m.as_str() == Some("generateContent"))
+            });
+        if !supports_generate {
+            continue;
+        }
+        let Some(raw_name) = entry.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let id = raw_name.strip_prefix("models/").unwrap_or(raw_name).trim();
+        if id.is_empty() {
+            continue;
+        }
+        let lower = id.to_ascii_lowercase();
+        if lower.contains("embedding") || lower.contains("imagen") || lower.contains("veo") {
+            continue;
+        }
+        if lower.contains("flash") {
+            return Some(id.to_string());
+        }
+        if fallback.is_none() {
+            fallback = Some(id.to_string());
+        }
+    }
+    fallback
+}
+
+/// Queries Gemini `/v1beta/models` for an available text-generation model.
+fn discover_model(key: &str) -> Result<Option<String>, String> {
+    let list_url = url::Url::parse_with_params(API_ROOT, &[("key", key)])
+        .map_err(|e| format!("Invalid Gemini models URL: {e}"))?;
+    let (status, body) =
+        http::get_json_timeout(list_url.as_str(), &[("Accept", "application/json")], REQUEST_TIMEOUT)
+            .map_err(|e| {
+                format!(
+                    "Could not reach Google Gemini: {e:#}. Check the connection or the proxy setting."
+                )
+            })?;
+    if !(200..300).contains(&status) {
+        return Err(api_error(status, &body));
+    }
+    Ok(select_discovered_model(&body))
+}
+
+/// Tries each configured Gemini model in order, falling back on HTTP 404/503,
+/// and discovers a live model via `/v1beta/models` if all candidates return 404.
 fn call_gemini(key: &str, prompt: &str) -> Result<(u16, Value), String> {
     let mut last: Option<(u16, Value)> = None;
     for model in MODELS {
@@ -160,6 +219,13 @@ fn call_gemini(key: &str, prompt: &str) -> Result<(u16, Value), String> {
         last = Some((status, body));
         if !try_next {
             break;
+        }
+    }
+    if matches!(&last, Some((404, _))) {
+        if let Some(discovered) = discover_model(key)? {
+            if !MODELS.contains(&discovered.as_str()) {
+                return post_model(&discovered, key, prompt);
+            }
         }
     }
     last.ok_or_else(|| "No Gemini models are configured.".to_string())
@@ -349,5 +415,23 @@ mod tests {
         assert!(api_error(429, &json!({})).contains("quota"));
         assert!(api_error(403, &json!({})).contains("API key"));
         assert!(api_error(500, &json!({ "error": { "message": "boom" } })).contains("boom"));
+    }
+
+    #[test]
+    fn discovers_flash_model_excluding_media_and_embeddings() {
+        let body = json!({
+            "models": [
+                { "name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"] },
+                { "name": "models/gemini-flash-embedding", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/imagen-3.0-generate-002", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/veo-2.0-generate-001", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/gemini-2.5-flash-preview", "supportedGenerationMethods": ["generateContent"] }
+            ]
+        });
+        assert_eq!(
+            select_discovered_model(&body).as_deref(),
+            Some("gemini-2.5-flash-preview")
+        );
     }
 }

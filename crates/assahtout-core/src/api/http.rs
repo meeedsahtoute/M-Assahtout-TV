@@ -169,14 +169,7 @@ pub fn post_json_status(url: &str, body: &Value, headers: &[(&str, &str)]) -> Re
     let text = resp.body_mut().read_to_string().unwrap_or_default();
     Ok((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
 }
-/// POST returning status and JSON even on error codes, with an explicit timeout.
-/// Used by the AI summary engine, which must fail fast instead of hanging.
-pub fn post_json_timeout(
-    url: &str,
-    body: &Value,
-    headers: &[(&str, &str)],
-    timeout: Duration,
-) -> Result<(u16, Value)> {
+fn timeout_agent(timeout: Duration) -> ureq::Agent {
     let settings = crate::store::settings_snapshot();
     let family = if settings.ipv4_only {
         IpFamily::Ipv4Only
@@ -193,7 +186,35 @@ pub fn post_json_timeout(
             builder = builder.proxy(Some(proxy));
         }
     }
-    let agent = builder.build().new_agent();
+    builder.build().new_agent()
+}
+
+/// GET returning status and JSON even on error codes, with an explicit timeout.
+pub fn get_json_timeout(
+    url: &str,
+    headers: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<(u16, Value)> {
+    let agent = timeout_agent(timeout);
+    let mut req = agent.get(url);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let mut resp = req.call().with_context(|| format!("GET {url}"))?;
+    let status = resp.status().as_u16();
+    let text = resp.body_mut().read_to_string().unwrap_or_default();
+    Ok((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
+}
+
+/// POST returning status and JSON even on error codes, with an explicit timeout.
+/// Used by the AI summary engine, which must fail fast instead of hanging.
+pub fn post_json_timeout(
+    url: &str,
+    body: &Value,
+    headers: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<(u16, Value)> {
+    let agent = timeout_agent(timeout);
     let mut req = agent.post(url).header("Content-Type", "application/json");
     for (k, v) in headers {
         req = req.header(*k, *v);

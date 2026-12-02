@@ -1,6 +1,6 @@
 [package]
 name = "assahtout-android"
-version = "1.2.3"
+version = "1.2.4"
 edition = "2024"
 description = "JNI bindings exposing assahtout-core to Android & Android TV"
 license = "MIT"

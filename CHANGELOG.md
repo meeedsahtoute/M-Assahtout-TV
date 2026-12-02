@@ -2,6 +2,12 @@
 
 All notable changes to **M. ASSAHTOUT TV** are documented in this file.
 
+## [1.2.4] - 2026-12-02
+
+### Fixed
+- **AI Video Summarization (Gemini)**: Switched default model to `gemini-3.5-flash-lite` with an ordered HTTP `404` fallback chain (`["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-2.5-flash-lite"]`) plus live `/v1beta/models` auto-discovery so new API keys never hit `404`.
+- **Desktop Player & UI**: Enforced single-slot replacement for bottom-left toasts in `src/ui/mod.rs` and updated `Skip silence` in `src/player/controller.rs` to apply `lavfi=[silenceremove=stop_periods=-1:stop_duration=0.35:stop_threshold=-38dB]` across toggles, seeks, and quality reloads.
+
 ## [1.2.3] - 2026-12-02
 
 ### Fixed

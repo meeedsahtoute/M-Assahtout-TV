@@ -351,6 +351,7 @@ impl Player {
                 self.loading = false;
                 self.eof = false;
                 self.apply_caption();
+                self.apply_skip_silence_filter();
                 cx.emit(PlayerEvent::Loaded);
                 cx.notify();
             }
@@ -1296,7 +1297,7 @@ impl Player {
     fn apply_skip_silence_filter(&self) {
         if let Some(m) = &self.mpv {
             if self.skip_silence {
-                m.set("af", "lavfi=[silencedetect=noise=-32dB:d=0.45]");
+                m.set("af", "lavfi=[silenceremove=stop_periods=-1:stop_duration=0.35:stop_threshold=-38dB]");
             } else {
                 m.set("af", "");
             }

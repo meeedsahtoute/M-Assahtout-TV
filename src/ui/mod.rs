@@ -207,10 +207,8 @@ pub fn toast_with_actions(cx: &mut App, text: impl Into<SharedString>, mut actio
     let t = cx.default_global::<Toasts>();
     t.next += 1;
     let id = t.next;
+    t.items.clear();
     t.items.push(Toast { id, text: text.into(), action, extra: actions });
-    if t.items.len() > 4 {
-        t.items.remove(0);
-    }
     cx.refresh_windows();
     cx.spawn(async move |cx| {
         cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
