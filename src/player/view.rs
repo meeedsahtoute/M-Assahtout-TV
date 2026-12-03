@@ -55,7 +55,6 @@ enum Menu {
     Captions,
     Audio,
     Aspect,
-    Vault,
     MindReader,
 }
 
@@ -1124,7 +1123,7 @@ impl PlayerView {
         // dragged); in a very narrow frame it takes the time readout's place meanwhile
         let vol_open = !narrow || self.vol_hover || self.drag_vol;
         let hide_time = narrow && vol_open && bar_w < 400.0;
-        let compact = bar_w > 0.0 && bar_w < 760.0;
+        let compact = bar_w > 0.0 && bar_w < 920.0;
         let label_jump = bar_w >= 980.0;
         let label_highlights = bar_w >= 960.0;
 
@@ -1387,55 +1386,6 @@ impl PlayerView {
                         .child(time_text),
                 )
             })
-            .when(!self.mini && !self.pip, |d| {
-                let (dot_color, cam_status_label) = mind_cam_indicator(mind_on, &mind_cam);
-                let pill_bg = if mind_on {
-                    hsla(0.49, 0.72, 0.22, 0.72)
-                } else {
-                    hsla(0., 0., 1., 0.14)
-                };
-                let pill_border = if mind_on {
-                    hsla(0.48, 0.95, 0.58, 0.78)
-                } else {
-                    hsla(0., 0., 1., 0.22)
-                };
-                let mind_open = self.menu == Some(Menu::MindReader);
-                let tip_mind = format!("Mind-Reader HUD ({cam_status_label}) • Shift+M: Explain 15s • Shift+D: Save 10s Clip");
-                d.child(
-                    div()
-                        .id("c-mind")
-                        .ml_2()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(6.))
-                        .h_8()
-                        .px(px(11.))
-                        .rounded_full()
-                        .bg(if mind_open { hsla(0.51, 0.78, 0.30, 0.85) } else { pill_bg })
-                        .border_1()
-                        .border_color(if mind_open { hsla(0.50, 0.95, 0.68, 0.90) } else { pill_border })
-                        .hover(|s| s.bg(if mind_on { hsla(0.49, 0.75, 0.30, 0.88) } else { hsla(0., 0., 1., 0.24) }))
-                        .cursor_pointer()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(white())
-                        .whitespace_nowrap()
-                        .tooltip(move |window, cx| component::tooltip::Tooltip::new(tip_mind.clone()).build(window, cx))
-                        .child(div().size(px(8.)).flex_none().rounded_full().bg(dot_color))
-                        .child("Mind-Reader")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let just_closed = this.menu_closed_at.elapsed() < std::time::Duration::from_millis(400);
-                            this.menu = if this.menu == Some(Menu::MindReader) || just_closed {
-                                None
-                            } else {
-                                Some(Menu::MindReader)
-                            };
-                            this.poke(cx);
-                            cx.notify();
-                        })),
-                )
-            })
             .when_some(chapter_title.filter(|_| !narrow && !store::settings_snapshot().hide_chapters), |d, c| {
                 d.child(
                     div()
@@ -1463,11 +1413,62 @@ impl PlayerView {
                 )
             });
 
+        let mind_btn = (!self.mini && !self.pip).then(|| {
+            let (dot_color, cam_status_label) = mind_cam_indicator(mind_on, &mind_cam);
+            let pill_bg = if mind_on {
+                hsla(0.49, 0.72, 0.22, 0.72)
+            } else {
+                hsla(0., 0., 1., 0.14)
+            };
+            let pill_border = if mind_on {
+                hsla(0.48, 0.95, 0.58, 0.78)
+            } else {
+                hsla(0., 0., 1., 0.24)
+            };
+            let mind_open = self.menu == Some(Menu::MindReader);
+            let tip_mind = format!("Mind-Reader HUD ({cam_status_label}) • Shift+M: Explain 15s • Shift+D: Save 10s Clip");
+            div()
+                .id("c-mind")
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(5.))
+                .h_8()
+                .px(px(10.))
+                .rounded_full()
+                .bg(if mind_open { hsla(0.51, 0.78, 0.30, 0.85) } else { pill_bg })
+                .border_1()
+                .border_color(if mind_open { hsla(0.50, 0.95, 0.68, 0.90) } else { pill_border })
+                .hover(|s| s.bg(if mind_on { hsla(0.49, 0.75, 0.30, 0.88) } else { hsla(0., 0., 1., 0.24) }))
+                .cursor_pointer()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(white())
+                .whitespace_nowrap()
+                .tooltip(move |window, cx| component::tooltip::Tooltip::new(tip_mind.clone()).build(window, cx))
+                .child(div().size(px(8.)).flex_none().rounded_full().bg(dot_color))
+                .child("Mind-Reader")
+                .when(vault_count > 0, |b| {
+                    b.child(div().text_xs().text_color(rgb(0xf9a8d4)).child(format!("{vault_count}")))
+                })
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let just_closed = this.menu_closed_at.elapsed() < std::time::Duration::from_millis(400);
+                    this.menu = if this.menu == Some(Menu::MindReader) || just_closed {
+                        None
+                    } else {
+                        Some(Menu::MindReader)
+                    };
+                    this.poke(cx);
+                    cx.notify();
+                }))
+        });
+
         let right = div()
             .flex()
             .flex_none()
             .items_center()
             .gap_1()
+            .children(mind_btn)
             .when_some(jump_to.filter(|_| bar_w >= 620.0), |d, t| {
                 d.child(
                     div()
@@ -1612,49 +1613,7 @@ impl PlayerView {
                 })))
             })
             .when(!self.mini && !self.pip, |d| {
-                let vault_icon_color = if vault_count > 0 {
-                    hsla(0.91, 0.87, 0.70, 1.0)
-                } else {
-                    white()
-                };
                 d.child(
-                    div()
-                        .id("c-vault")
-                        .relative()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .gap_1()
-                        .h_8()
-                        .px(px(9.))
-                        .rounded_full()
-                        .hover(|s| s.bg(hsla(0., 0., 1., 0.18)))
-                        .cursor_pointer()
-                        .text_xs()
-                        .text_color(white())
-                        .tooltip(|window, cx| {
-                            component::tooltip::Tooltip::new(format!(
-                                "{} (Shift+D)",
-                                translate("Dopamine Vault")
-                            ))
-                            .build(window, cx)
-                        })
-                        .child(icon("bookmark").size_4().text_color(vault_icon_color))
-                        .when(vault_count > 0 && !narrow, |b| {
-                            b.child(div().text_xs().text_color(rgb(0xf9a8d4)).child(format!("{vault_count}")))
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let just_closed = this.menu_closed_at.elapsed() < std::time::Duration::from_millis(400);
-                            this.menu = if this.menu == Some(Menu::Vault) || just_closed {
-                                None
-                            } else {
-                                Some(Menu::Vault)
-                            };
-                            cx.notify();
-                        })),
-                )
-                .child(
                     ctl_btn("c-summary", "sparkles")
                         .tooltip(|window, cx| component::tooltip::Tooltip::new(format!("{} (Shift+S)", translate("AI Summary"))).build(window, cx))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_summary(cx))),
@@ -2267,36 +2226,6 @@ impl PlayerView {
                     })));
                 }
             }
-            Menu::Vault => {
-                let clips = pl.dopamine_clips.clone();
-                panel = panel
-                    .child(header("Dopamine Vault", cx))
-                    .child(
-                        div()
-                            .id("vault-capture-now")
-                            .mx_3()
-                            .my_2()
-                            .px_3()
-                            .h_8()
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap_2()
-                            .bg(hsla(0.86, 0.65, 0.36, 0.78))
-                            .hover(|s| s.bg(hsla(0.86, 0.72, 0.44, 0.92)))
-                            .cursor_pointer()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(white())
-                            .child(icon("bookmark").size_4().text_color(white()))
-                            .child(translate("Clip last 10s (Shift+D)"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.player.update(cx, |p, cx| p.capture_dopamine_clip("Manual Peak", cx));
-                            })),
-                    );
-                panel = Self::append_vault_clips(panel, clips, "vault", cx);
-            }
             Menu::MindReader => {
                 let mind_on = pl.mind_reader;
                 let cam_status = pl.mind_camera_status.clone();
@@ -2477,11 +2406,12 @@ impl PlayerView {
                 panel = Self::append_vault_clips(panel, clips, "mr-vault", cx);
             }
         }
+        let player_w = f32::from(self.area.get().size.width);
         div()
             .id("player-menu-wrap")
             .absolute()
-            .when(is_mind_popover, |d| d.left_3())
-            .when(!is_mind_popover, |d| d.right_3())
+            .when(is_mind_popover && player_w >= 680.0, |d| d.right(px(140.)))
+            .when(!(is_mind_popover && player_w >= 680.0), |d| d.right_3())
             .bottom(px(64.))
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(panel)
