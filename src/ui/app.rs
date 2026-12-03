@@ -2187,6 +2187,14 @@ impl AppView {
  summary_key = true;
  true
  }
+                ("m" | "M", true) => {
+                    pl.trigger_confusion_assist(cx);
+                    true
+                }
+                ("d" | "D", true) => {
+                    pl.capture_dopamine_clip("Manual Peak", cx);
+                    true
+                }
  ("j", false) => {
                     pl.seek_by(-10.0);
                     true
@@ -2207,7 +2215,7 @@ impl AppView {
                     pl.show_keyboard_feedback(KeyboardFeedback::Volume(pl.volume), cx);
                     true
                 }
-                ("m", false) => {
+                ("m", false) if !m.shift => {
                     pl.toggle_mute();
                     true
                 }
@@ -2297,12 +2305,6 @@ impl AppView {
             ("n", true) => play_next(window, cx),
             ("s", true) if matches!(self.route, Route::Watch { .. }) => {
                 self.main_view.update(cx, |v, cx| v.toggle_summary(cx));
-            }
-            ("m", true) if matches!(self.route, Route::Watch { .. }) => {
-                player(cx).update(cx, |p, cx| p.trigger_confusion_assist(cx));
-            }
-            ("d", true) if matches!(self.route, Route::Watch { .. }) => {
-                player(cx).update(cx, |p, cx| p.capture_dopamine_clip("Manual Peak", cx));
             }
             _ => {}
         }

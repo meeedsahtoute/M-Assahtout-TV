@@ -56,6 +56,16 @@ enum Menu {
     Audio,
     Aspect,
     Vault,
+    MindReader,
+}
+
+fn mind_cam_indicator(mind_on: bool, cam_status: &super::mind_reader::CameraStatus) -> (Hsla, String) {
+    match (mind_on, cam_status) {
+        (false, _) | (true, super::mind_reader::CameraStatus::Off) => (hsla(0., 0., 1., 0.45), "Cam: Off".to_string()),
+        (true, super::mind_reader::CameraStatus::Live) => (hsla(0.46, 0.92, 0.56, 1.0), "Cam: Active".to_string()),
+        (true, super::mind_reader::CameraStatus::Starting) => (hsla(0.125, 1.0, 0.65, 1.0), "Cam: Connecting…".to_string()),
+        (true, super::mind_reader::CameraStatus::Error(err)) => (hsla(0.0, 0.95, 0.68, 1.0), format!("Cam Error: {err}")),
+    }
 }
 
 pub struct PlayerView {
@@ -1089,7 +1099,7 @@ impl PlayerView {
         let highlights_mode = pl.highlights_mode;
         let has_highlights = !highlights.is_empty();
         let mind_on = pl.mind_reader;
-        let mind_cam = pl.mind_camera_status;
+        let mind_cam = pl.mind_camera_status.clone();
         let vault_count = pl.dopamine_clips.len();
         let channel_speed = pl.base_speed;
         let channel_speed_saved = pl.channel_speed_saved;
@@ -1377,6 +1387,55 @@ impl PlayerView {
                         .child(time_text),
                 )
             })
+            .when(!self.mini && !self.pip, |d| {
+                let (dot_color, cam_status_label) = mind_cam_indicator(mind_on, &mind_cam);
+                let pill_bg = if mind_on {
+                    hsla(0.49, 0.72, 0.22, 0.72)
+                } else {
+                    hsla(0., 0., 1., 0.14)
+                };
+                let pill_border = if mind_on {
+                    hsla(0.48, 0.95, 0.58, 0.78)
+                } else {
+                    hsla(0., 0., 1., 0.22)
+                };
+                let mind_open = self.menu == Some(Menu::MindReader);
+                let tip_mind = format!("Mind-Reader HUD ({cam_status_label}) • Shift+M: Explain 15s • Shift+D: Save 10s Clip");
+                d.child(
+                    div()
+                        .id("c-mind")
+                        .ml_2()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(6.))
+                        .h_8()
+                        .px(px(11.))
+                        .rounded_full()
+                        .bg(if mind_open { hsla(0.51, 0.78, 0.30, 0.85) } else { pill_bg })
+                        .border_1()
+                        .border_color(if mind_open { hsla(0.50, 0.95, 0.68, 0.90) } else { pill_border })
+                        .hover(|s| s.bg(if mind_on { hsla(0.49, 0.75, 0.30, 0.88) } else { hsla(0., 0., 1., 0.24) }))
+                        .cursor_pointer()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(white())
+                        .whitespace_nowrap()
+                        .tooltip(move |window, cx| component::tooltip::Tooltip::new(tip_mind.clone()).build(window, cx))
+                        .child(div().size(px(8.)).flex_none().rounded_full().bg(dot_color))
+                        .child("Mind-Reader")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let just_closed = this.menu_closed_at.elapsed() < std::time::Duration::from_millis(400);
+                            this.menu = if this.menu == Some(Menu::MindReader) || just_closed {
+                                None
+                            } else {
+                                Some(Menu::MindReader)
+                            };
+                            this.poke(cx);
+                            cx.notify();
+                        })),
+                )
+            })
             .when_some(chapter_title.filter(|_| !narrow && !store::settings_snapshot().hide_chapters), |d, c| {
                 d.child(
                     div()
@@ -1553,57 +1612,12 @@ impl PlayerView {
                 })))
             })
             .when(!self.mini && !self.pip, |d| {
-                let (dot_color, status_text) = match (mind_on, mind_cam) {
-                    (false, _) => (hsla(0., 0., 1., 0.35), "Off — camera privacy lock"),
-                    (true, super::mind_reader::CameraStatus::Live) => (hsla(0.46, 0.88, 0.56, 1.0), "Live biometric sensor"),
-                    (true, super::mind_reader::CameraStatus::Starting) => (hsla(0.125, 1.0, 0.65, 1.0), "Warming up sensor…"),
-                    (true, super::mind_reader::CameraStatus::Unavailable) => (hsla(0.0, 1.0, 0.70, 1.0), "No webcam found — hotkeys active"),
-                    (true, super::mind_reader::CameraStatus::Off) => (hsla(0., 0., 1., 0.45), "Idle"),
-                };
-                let pill_bg = if mind_on {
-                    hsla(0.47, 0.72, 0.22, 0.65)
-                } else {
-                    hsla(0., 0., 1., 0.10)
-                };
-                let pill_border = if mind_on {
-                    hsla(0.47, 0.92, 0.56, 0.65)
-                } else {
-                    hsla(0., 0., 1., 0.14)
-                };
-                let tip2 = format!("Mind-Reader ({status_text}) • Shift+M: Confusion Assist • Shift+D: Vault");
                 let vault_icon_color = if vault_count > 0 {
                     hsla(0.91, 0.87, 0.70, 1.0)
                 } else {
                     white()
                 };
                 d.child(
-                    div()
-                        .id("c-mind")
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(6.))
-                        .h_8()
-                        .px(px(10.))
-                        .rounded_full()
-                        .bg(pill_bg)
-                        .border_1()
-                        .border_color(pill_border)
-                        .hover(|s| s.bg(if mind_on { hsla(0.47, 0.75, 0.28, 0.80) } else { hsla(0., 0., 1., 0.18) }))
-                        .cursor_pointer()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(white())
-                        .tooltip(move |window, cx| component::tooltip::Tooltip::new(tip2.clone()).build(window, cx))
-                        .child(div().size(px(8.)).rounded_full().bg(dot_color))
-                        .when(!narrow && bar_w >= 540.0, |b| b.child(translate("Mind-Reader")))
-                        .when(narrow || bar_w < 540.0, |b| b.child(icon("zap").size_4().text_color(white())))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.player.update(cx, |p, cx| p.toggle_mind_reader(cx));
-                            this.poke(cx);
-                        })),
-                )
-                .child(
                     div()
                         .id("c-vault")
                         .relative()
@@ -2031,17 +2045,20 @@ impl PlayerView {
                 }))
         };
         let menu_max_h = (f32::from(self.area.get().size.height) - 96.0).clamp(240.0, 580.0);
+        let is_mind_popover = menu == Menu::MindReader;
         let mut panel = div()
             .id("player-menu")
-            .absolute()
-            .right_3()
-            .bottom(px(64.))
-            .w(px(300.))
+            .w(if is_mind_popover { px(360.) } else { px(300.) })
             .max_h(px(menu_max_h))
             .overflow_y_scroll()
-            .py_2()
+            .when(!is_mind_popover, |d| d.py_2().bg(hsla(0., 0., 0.11, 0.92)))
+            .when(is_mind_popover, |d| {
+                d.p_3()
+                    .bg(hsla(0.60, 0.40, 0.09, 0.95))
+                    .border_1()
+                    .border_color(hsla(0.51, 0.90, 0.62, 0.50))
+            })
             .rounded_xl()
-            .bg(hsla(0., 0., 0.11, 0.92))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
             // any press outside the menu closes it, anywhere in the window
@@ -2278,75 +2295,265 @@ impl PlayerView {
                                 this.player.update(cx, |p, cx| p.capture_dopamine_clip("Manual Peak", cx));
                             })),
                     );
-                if clips.is_empty() {
-                    panel = panel.child(
+                panel = Self::append_vault_clips(panel, clips, "vault", cx);
+            }
+            Menu::MindReader => {
+                let mind_on = pl.mind_reader;
+                let cam_status = pl.mind_camera_status.clone();
+                let clips = pl.dopamine_clips.clone();
+                let clip_count = clips.len();
+                let (dot_color, status_text) = mind_cam_indicator(mind_on, &cam_status);
+                let is_cam_error = matches!(&cam_status, super::mind_reader::CameraStatus::Error(_));
+                panel = panel
+                    .child(
                         div()
-                            .px_4()
-                            .py_4()
-                            .text_xs()
-                            .text_color(hsla(0., 0., 1., 0.58))
-                            .child(translate("No saved moments yet. Laugh with Mind-Reader ON or press Shift+D.")),
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(div().size(px(9.)).rounded_full().bg(dot_color))
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(rgb(0x7af4ff))
+                                                    .child("Mind-Reader HUD"),
+                                            ),
+                                    )
+                                    .child(icon_button("mr-close", "x", cx).on_click(cx.listener(|this, _, _, cx| {
+                                        this.menu = None;
+                                        cx.notify();
+                                    }))),
+                            )
+                            .child(
+                                div()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_lg()
+                                    .bg(hsla(0., 0., 1., 0.06))
+                                    .text_xs()
+                                    .text_color(if is_cam_error { rgb(0xff8a80) } else { rgb(0xdbeafe) })
+                                    .child(status_text),
+                            )
+                            .child(
+                                div()
+                                    .id("mr-cam-toggle")
+                                    .h_9()
+                                    .px_3()
+                                    .rounded_lg()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap_2()
+                                    .bg(if mind_on {
+                                        hsla(0.47, 0.72, 0.28, 0.85)
+                                    } else {
+                                        hsla(0.53, 0.80, 0.44, 0.82)
+                                    })
+                                    .hover(|s| {
+                                        s.bg(if mind_on {
+                                            hsla(0.47, 0.78, 0.34, 0.95)
+                                        } else {
+                                            hsla(0.53, 0.86, 0.52, 0.95)
+                                        })
+                                    })
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(white())
+                                    .child(icon(if mind_on { "eye-off" } else { "zap" }).size_4().text_color(white()))
+                                    .child(translate(if mind_on { "Disable Camera" } else { "Enable Camera" }))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.player.update(cx, |p, cx| p.toggle_mind_reader(cx));
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("mr-explain")
+                                    .h_8()
+                                    .px_3()
+                                    .rounded_lg()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .bg(hsla(0., 0., 1., 0.11))
+                                    .hover(|s| s.bg(hsla(0., 0., 1., 0.20)))
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(white())
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(icon("sparkles").size_4().text_color(rgb(0x38bdf8)))
+                                            .child(translate("Explain Last 15s (Darija)")),
+                                    )
+                                    .child(div().text_xs().text_color(hsla(0., 0., 1., 0.55)).child("Shift+M"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.menu = None;
+                                        this.player.update(cx, |p, cx| p.trigger_confusion_assist(cx));
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("mr-test-cryo")
+                                    .h_8()
+                                    .px_3()
+                                    .rounded_lg()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .bg(hsla(0.54, 0.55, 0.22, 0.72))
+                                    .hover(|s| s.bg(hsla(0.54, 0.65, 0.30, 0.88)))
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xa5f3fc))
+                                    .child(icon("eye-off").size_4().text_color(rgb(0x7af4ff)))
+                                    .child(translate("Test Cryo Freeze (3s)"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.menu = None;
+                                        this.player.update(cx, |p, cx| p.trigger_test_cryo_freeze(cx));
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("mr-save-vault")
+                                    .h_8()
+                                    .px_3()
+                                    .rounded_lg()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .bg(hsla(0.86, 0.62, 0.34, 0.78))
+                                    .hover(|s| s.bg(hsla(0.86, 0.70, 0.42, 0.92)))
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(white())
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(icon("bookmark").size_4().text_color(white()))
+                                            .child(translate("Save 10s Clip (Dopamine Vault)")),
+                                    )
+                                    .child(div().text_xs().text_color(hsla(0., 0., 1., 0.70)).child("Shift+D"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.player.update(cx, |p, cx| p.capture_dopamine_clip("Manual Peak", cx));
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .mt_1()
+                                    .pt_2()
+                                    .border_t_1()
+                                    .border_color(hsla(0., 0., 1., 0.14))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(rgb(0xf9a8d4))
+                                            .child(translate("Dopamine Vault")),
+                                    )
+                                    .child(div().text_xs().text_color(hsla(0., 0., 1., 0.55)).child(format!("{clip_count}"))),
+                            ),
                     );
-                } else {
-                    for clip in clips {
-                        let cid = clip.id;
-                        let replay_clip = clip.clone();
-                        let range = format!(
-                            "{} – {} • {}",
-                            format_duration(clip.start_sec.round() as u64),
-                            format_duration(clip.end_sec.round() as u64),
-                            clip.mood_label
-                        );
-                        panel = panel.child(
-                            div()
-                                .id(SharedString::from(format!("vault-row-{cid}")))
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .px_3()
-                                .py_2()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(hsla(0., 0., 1., 0.09)))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.menu = None;
-                                    let c = replay_clip.clone();
-                                    this.player.update(cx, |p, cx| p.replay_dopamine_clip(&c, cx));
-                                }))
-                                .child(icon("play").size_4().text_color(rgb(0xf472b6)))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(white()).truncate().child(clip.video_title))
-                                        .child(div().text_xs().text_color(hsla(0., 0., 1., 0.62)).child(range)),
-                                )
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("vault-del-{cid}")))
-                                        .size_6()
-                                        .rounded_full()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .hover(|s| s.bg(hsla(0., 0.7, 0.45, 0.65)))
-                                        .child(icon("x").size_4().text_color(hsla(0., 0., 1., 0.72)))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.player.update(cx, |p, cx| p.delete_dopamine_clip(cid, cx));
-                                        })),
-                                ),
-                        );
-                    }
-                }
+                panel = Self::append_vault_clips(panel, clips, "mr-vault", cx);
             }
         }
         div()
             .id("player-menu-wrap")
             .absolute()
-            .right_3()
+            .when(is_mind_popover, |d| d.left_3())
+            .when(!is_mind_popover, |d| d.right_3())
             .bottom(px(64.))
             .on_scroll(|_, _, cx| cx.stop_propagation())
-            .child(panel.relative().right_0().bottom_0())
+            .child(panel)
+    }
+
+    fn append_vault_clips(
+        mut panel: Stateful<Div>,
+        clips: Vec<store::DopamineClip>,
+        prefix: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        if clips.is_empty() {
+            return panel.child(
+                div()
+                    .px_3()
+                    .py_3()
+                    .text_xs()
+                    .text_color(hsla(0., 0., 1., 0.58))
+                    .child(translate("No saved clips yet. Laugh with Camera ON or press Shift+D.")),
+            );
+        }
+        for clip in clips {
+            let cid = clip.id;
+            let replay_clip = clip.clone();
+            let range = format!(
+                "{} – {} • {}",
+                format_duration(clip.start_sec.round() as u64),
+                format_duration(clip.end_sec.round() as u64),
+                clip.mood_label
+            );
+            panel = panel.child(
+                div()
+                    .id(SharedString::from(format!("{prefix}-row-{cid}")))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_2()
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(hsla(0., 0., 1., 0.09)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.menu = None;
+                        let c = replay_clip.clone();
+                        this.player.update(cx, |p, cx| p.replay_dopamine_clip(&c, cx));
+                    }))
+                    .child(icon("play").size_4().text_color(rgb(0xf472b6)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(white()).truncate().child(clip.video_title))
+                            .child(div().text_xs().text_color(hsla(0., 0., 1., 0.62)).child(range)),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("{prefix}-del-{cid}")))
+                            .size_6()
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hover(|s| s.bg(hsla(0., 0.7, 0.45, 0.65)))
+                            .child(icon("x").size_4().text_color(hsla(0., 0., 1., 0.72)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.player.update(cx, |p, cx| p.delete_dopamine_clip(cid, cx));
+                            })),
+                    ),
+            );
+        }
+        panel
     }
 
     /// Floating HUD pill showing active highlight progress + Prev / Next / Exit actions.

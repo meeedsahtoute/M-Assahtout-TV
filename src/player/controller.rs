@@ -127,6 +127,7 @@ pub struct Player {
     pub dopamine_clips: Vec<store::DopamineClip>,
     pub dopamine_flash: Option<String>,
     dopamine_flash_task: Option<Task<()>>,
+    test_cryo_task: Option<Task<()>>,
 }
 
 impl EventEmitter<PlayerEvent> for Player {}
@@ -241,6 +242,7 @@ impl Player {
             dopamine_clips: store::dopamine_vault_list(None, 40),
             dopamine_flash: None,
             dopamine_flash_task: None,
+            test_cryo_task: None,
         }
         .with_cx(cx)
     }
@@ -712,6 +714,7 @@ impl Player {
         self.away_since = None;
         self.dopamine_flash = None;
         self.dopamine_flash_task = None;
+        self.test_cryo_task = None;
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
         }
@@ -1229,6 +1232,7 @@ impl Player {
             self.cryo_freeze = false;
             self.paused_by_cryo = false;
             self.away_since = None;
+            self.test_cryo_task = None;
         }
         if let Some(m) = &self.mpv {
             m.set_flag("pause", p);
@@ -1651,8 +1655,7 @@ impl Player {
                 let ok = this
                     .update(cx, |p, cx| {
                         if let Some(st) = latest_status {
-                            p.mind_camera_status = st;
-                            if st == CameraStatus::Unavailable {
+                            if let CameraStatus::Error(ref reason) = st {
                                 p.away_since = None;
                                 if p.cryo_freeze {
                                     p.cryo_freeze = false;
@@ -1661,7 +1664,9 @@ impl Player {
                                     }
                                     p.paused_by_cryo = false;
                                 }
+                                toast(cx, tf!("Cam Error: {0}", reason));
                             }
+                            p.mind_camera_status = st;
                             cx.notify();
                         }
                         if let Some(frame) = latest_frame {
@@ -1800,6 +1805,24 @@ impl Player {
             .map(|idx| assahtout_core::summary::transcript_window(&idx.segments, cur_time, 18.0))
             .unwrap_or_default();
 
+        let has_key = !store::settings_snapshot().gemini_api_key.trim().is_empty();
+        let has_captions = !snippet.is_empty()
+            || self
+                .streams
+                .as_ref()
+                .is_some_and(|s| !s.captions.is_empty());
+        if !has_key {
+            toast(
+                cx,
+                translate("Gemini API key missing — add it in Settings for AI Darija explanations"),
+            );
+        } else if !has_captions {
+            toast(
+                cx,
+                translate("No transcript available for this video — explaining from title at 0.85x"),
+            );
+        }
+
         self.confusion_hud = Some(ConfusionHud {
             timestamp_sec: cur_time,
             loading: true,
@@ -1843,6 +1866,44 @@ impl Player {
         }
     }
 
+    /// Triggers a 3-second Cryo-Time Freeze preview and auto-resumes afterwards.
+    pub fn trigger_test_cryo_freeze(&mut self, cx: &mut Context<Self>) {
+        if self.video.is_none() {
+            return;
+        }
+        if self.cryo_freeze {
+            self.test_cryo_task = None;
+            self.cryo_freeze = false;
+            if self.paused_by_cryo {
+                self.set_paused(false);
+            }
+            self.paused_by_cryo = false;
+            cx.notify();
+            return;
+        }
+        if !self.paused && !self.eof {
+            self.set_paused(true);
+            self.paused_by_cryo = true;
+        }
+        self.cryo_freeze = true;
+        cx.notify();
+
+        self.test_cryo_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let _ = this.update(cx, |p, cx| {
+                p.test_cryo_task = None;
+                if p.cryo_freeze {
+                    p.cryo_freeze = false;
+                    if p.paused_by_cryo {
+                        p.set_paused(false);
+                    }
+                    p.paused_by_cryo = false;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     /// Captures the trailing 10s (`[max(0, t-10), t]`) into the persistent Dopamine Vault
     /// (triggered on laugh/smile detection or `Shift+D`).
     pub fn capture_dopamine_clip(&mut self, label: &str, cx: &mut Context<Self>) {
@@ -1868,6 +1929,7 @@ impl Player {
                 crate::api::json::format_duration(end.round() as u64),
                 label
             );
+            toast(cx, flash.clone());
             self.dopamine_flash = Some(flash);
             self.dopamine_flash_task = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor()
