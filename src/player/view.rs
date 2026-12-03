@@ -55,6 +55,7 @@ enum Menu {
     Captions,
     Audio,
     Aspect,
+    Vault,
 }
 
 pub struct PlayerView {
@@ -700,6 +701,42 @@ impl Render for PlayerView {
         if self.summary_open {
             root = root.child(self.render_summary(cx));
         }
+        let (cryo_on, has_confusion, flash_msg) = {
+            let pl = self.player.read(cx);
+            (pl.cryo_freeze, pl.confusion_hud.is_some(), pl.dopamine_flash.clone())
+        };
+        if cryo_on && !mini && !self.pip {
+            root = root.child(self.render_cryo_freeze(cx));
+        }
+        if has_confusion && !mini && !self.pip {
+            if let Some(el) = self.render_confusion_hud(cx) {
+                root = root.child(el);
+            }
+        }
+        if let Some(msg) = flash_msg.filter(|_| !mini && !self.pip) {
+            root = root.child(
+                div()
+                    .id("dopamine-flash")
+                    .absolute()
+                    .top_4()
+                    .left_4()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded_full()
+                    .bg(hsla(0.86, 0.55, 0.16, 0.90))
+                    .border_1()
+                    .border_color(hsla(0.86, 0.92, 0.65, 0.72))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(white())
+                    .child(icon("bookmark").size_4().text_color(rgb(0xf472b6)))
+                    .child(msg)
+                    .with_animation("vault-flash-in", Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()), |d, t| d.opacity(t)),
+            );
+        }
         if !show {
             // the controls faded out under a still pointer: no hover-out comes for them
             self.vol_hover = false;
@@ -1051,6 +1088,9 @@ impl PlayerView {
         let highlights = pl.highlights.clone();
         let highlights_mode = pl.highlights_mode;
         let has_highlights = !highlights.is_empty();
+        let mind_on = pl.mind_reader;
+        let mind_cam = pl.mind_camera_status;
+        let vault_count = pl.dopamine_clips.len();
         let channel_speed = pl.base_speed;
         let channel_speed_saved = pl.channel_speed_saved;
         let channel_name = pl.video.as_ref().map(|v| v.channel_name.clone()).filter(|n| !n.is_empty());
@@ -1513,7 +1553,94 @@ impl PlayerView {
                 })))
             })
             .when(!self.mini && !self.pip, |d| {
+                let (dot_color, status_text) = match (mind_on, mind_cam) {
+                    (false, _) => (hsla(0., 0., 1., 0.35), "Off — camera privacy lock"),
+                    (true, super::mind_reader::CameraStatus::Live) => (hsla(0.46, 0.88, 0.56, 1.0), "Live biometric sensor"),
+                    (true, super::mind_reader::CameraStatus::Starting) => (hsla(0.125, 1.0, 0.65, 1.0), "Warming up sensor…"),
+                    (true, super::mind_reader::CameraStatus::Unavailable) => (hsla(0.0, 1.0, 0.70, 1.0), "No webcam found — hotkeys active"),
+                    (true, super::mind_reader::CameraStatus::Off) => (hsla(0., 0., 1., 0.45), "Idle"),
+                };
+                let pill_bg = if mind_on {
+                    hsla(0.47, 0.72, 0.22, 0.65)
+                } else {
+                    hsla(0., 0., 1., 0.10)
+                };
+                let pill_border = if mind_on {
+                    hsla(0.47, 0.92, 0.56, 0.65)
+                } else {
+                    hsla(0., 0., 1., 0.14)
+                };
+                let tip2 = format!("Mind-Reader ({status_text}) • Shift+M: Confusion Assist • Shift+D: Vault");
+                let vault_icon_color = if vault_count > 0 {
+                    hsla(0.91, 0.87, 0.70, 1.0)
+                } else {
+                    white()
+                };
                 d.child(
+                    div()
+                        .id("c-mind")
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(6.))
+                        .h_8()
+                        .px(px(10.))
+                        .rounded_full()
+                        .bg(pill_bg)
+                        .border_1()
+                        .border_color(pill_border)
+                        .hover(|s| s.bg(if mind_on { hsla(0.47, 0.75, 0.28, 0.80) } else { hsla(0., 0., 1., 0.18) }))
+                        .cursor_pointer()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(white())
+                        .tooltip(move |window, cx| component::tooltip::Tooltip::new(tip2.clone()).build(window, cx))
+                        .child(div().size(px(8.)).rounded_full().bg(dot_color))
+                        .when(!narrow && bar_w >= 540.0, |b| b.child(translate("Mind-Reader")))
+                        .when(narrow || bar_w < 540.0, |b| b.child(icon("zap").size_4().text_color(white())))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.player.update(cx, |p, cx| p.toggle_mind_reader(cx));
+                            this.poke(cx);
+                        })),
+                )
+                .child(
+                    div()
+                        .id("c-vault")
+                        .relative()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
+                        .h_8()
+                        .px(px(9.))
+                        .rounded_full()
+                        .hover(|s| s.bg(hsla(0., 0., 1., 0.18)))
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(white())
+                        .tooltip(|window, cx| {
+                            component::tooltip::Tooltip::new(format!(
+                                "{} (Shift+D)",
+                                translate("Dopamine Vault")
+                            ))
+                            .build(window, cx)
+                        })
+                        .child(icon("bookmark").size_4().text_color(vault_icon_color))
+                        .when(vault_count > 0 && !narrow, |b| {
+                            b.child(div().text_xs().text_color(rgb(0xf9a8d4)).child(format!("{vault_count}")))
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let just_closed = this.menu_closed_at.elapsed() < std::time::Duration::from_millis(400);
+                            this.menu = if this.menu == Some(Menu::Vault) || just_closed {
+                                None
+                            } else {
+                                Some(Menu::Vault)
+                            };
+                            cx.notify();
+                        })),
+                )
+                .child(
                     ctl_btn("c-summary", "sparkles")
                         .tooltip(|window, cx| component::tooltip::Tooltip::new(format!("{} (Shift+S)", translate("AI Summary"))).build(window, cx))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_summary(cx))),
@@ -2123,6 +2250,95 @@ impl PlayerView {
                     })));
                 }
             }
+            Menu::Vault => {
+                let clips = pl.dopamine_clips.clone();
+                panel = panel
+                    .child(header("Dopamine Vault", cx))
+                    .child(
+                        div()
+                            .id("vault-capture-now")
+                            .mx_3()
+                            .my_2()
+                            .px_3()
+                            .h_8()
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .bg(hsla(0.86, 0.65, 0.36, 0.78))
+                            .hover(|s| s.bg(hsla(0.86, 0.72, 0.44, 0.92)))
+                            .cursor_pointer()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(white())
+                            .child(icon("bookmark").size_4().text_color(white()))
+                            .child(translate("Clip last 10s (Shift+D)"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.player.update(cx, |p, cx| p.capture_dopamine_clip("Manual Peak", cx));
+                            })),
+                    );
+                if clips.is_empty() {
+                    panel = panel.child(
+                        div()
+                            .px_4()
+                            .py_4()
+                            .text_xs()
+                            .text_color(hsla(0., 0., 1., 0.58))
+                            .child(translate("No saved moments yet. Laugh with Mind-Reader ON or press Shift+D.")),
+                    );
+                } else {
+                    for clip in clips {
+                        let cid = clip.id;
+                        let replay_clip = clip.clone();
+                        let range = format!(
+                            "{} – {} • {}",
+                            format_duration(clip.start_sec.round() as u64),
+                            format_duration(clip.end_sec.round() as u64),
+                            clip.mood_label
+                        );
+                        panel = panel.child(
+                            div()
+                                .id(SharedString::from(format!("vault-row-{cid}")))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_3()
+                                .py_2()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(hsla(0., 0., 1., 0.09)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.menu = None;
+                                    let c = replay_clip.clone();
+                                    this.player.update(cx, |p, cx| p.replay_dopamine_clip(&c, cx));
+                                }))
+                                .child(icon("play").size_4().text_color(rgb(0xf472b6)))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(white()).truncate().child(clip.video_title))
+                                        .child(div().text_xs().text_color(hsla(0., 0., 1., 0.62)).child(range)),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("vault-del-{cid}")))
+                                        .size_6()
+                                        .rounded_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .hover(|s| s.bg(hsla(0., 0.7, 0.45, 0.65)))
+                                        .child(icon("x").size_4().text_color(hsla(0., 0., 1., 0.72)))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.player.update(cx, |p, cx| p.delete_dopamine_clip(cid, cx));
+                                        })),
+                                ),
+                        );
+                    }
+                }
+            }
         }
         div()
             .id("player-menu-wrap")
@@ -2202,6 +2418,234 @@ impl PlayerView {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.player.update(cx, |p, cx| p.toggle_highlights(cx));
                         })),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Frosted-glass Cryo-Time Freeze overlay when Mind-Reader sees the viewer look away >= 1.5s.
+    fn render_cryo_freeze(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("cryo-freeze-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(hsla(0.56, 0.62, 0.12, 0.56))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_3()
+                    .px_6()
+                    .py_4()
+                    .max_w(px(400.))
+                    .rounded_2xl()
+                    .bg(hsla(0.56, 0.48, 0.10, 0.86))
+                    .border_1()
+                    .border_color(hsla(0.53, 0.92, 0.72, 0.60))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_3()
+                            .py_1()
+                            .rounded_full()
+                            .bg(hsla(0.53, 0.85, 0.55, 0.18))
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(0x7af4ff))
+                            .child(icon("eye-off").size_4().text_color(rgb(0x7af4ff)))
+                            .child("CRYO-TIME FREEZE"),
+                    )
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(white())
+                            .child(translate("Playback frozen while you looked away")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(hsla(0.54, 0.40, 0.88, 0.82))
+                            .child(translate("Look back at the screen to dissolve frost & resume")),
+                    )
+                    .child(
+                        div()
+                            .id("cryo-resume-btn")
+                            .mt_1()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .h_8()
+                            .px_4()
+                            .rounded_full()
+                            .bg(hsla(0.53, 0.85, 0.52, 0.85))
+                            .hover(|s| s.bg(rgb(0x38bdf8)))
+                            .cursor_pointer()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(black())
+                            .child(icon("play").size_4().text_color(black()))
+                            .child(translate("Resume now"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.player.update(cx, |p, _| p.set_paused(false));
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .with_animation(
+                "cryo-frost-in",
+                Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
+                |d, t| d.opacity(t),
+            )
+    }
+
+    /// Sci-fi RTL Darija HUD card explaining the last 15s when Confusion Assist fires.
+    fn render_confusion_hud(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let hud = self.player.read(cx).confusion_hud.clone()?;
+        let has_prev = hud.prev_speed.is_some();
+        let ts_label = format!(
+            "{} • -15s • 0.85x",
+            format_duration(hud.timestamp_sec.round() as u64)
+        );
+        Some(
+            div()
+                .id("confusion-darija-hud")
+                .absolute()
+                .top_4()
+                .right_4()
+                .w(px(390.))
+                .max_w(px(420.))
+                .p_4()
+                .rounded_2xl()
+                .bg(hsla(0.61, 0.44, 0.09, 0.93))
+                .border_1()
+                .border_color(hsla(0.53, 0.92, 0.65, 0.62))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(icon("sparkles").size_4().text_color(rgb(0x38bdf8)))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(rgb(0x7af4ff))
+                                                .child("MIND-READER • DARIJA ASSIST"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(hsla(0., 0., 1., 0.6))
+                                                .child(ts_label),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            icon_button("confusion-close", "x", cx).on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.player.update(cx, |p, cx| p.dismiss_confusion_hud(false, cx));
+                                },
+                            )),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("confusion-darija-body")
+                        .max_h(px(210.))
+                        .overflow_y_scroll()
+                        .text_right()
+                        .text_sm()
+                        .line_height(px(22.))
+                        .text_color(white())
+                        .child(if hud.loading {
+                            "رجعنا 15 ثانية اللور ونقصنا السرعة لـ 0.85x… جاري الشرح بالدارجة"
+                                .to_string()
+                        } else {
+                            hud.text
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .when(has_prev, |d| {
+                            d.child(
+                                div()
+                                    .id("confusion-restore-speed")
+                                    .px_3()
+                                    .h_8()
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .bg(hsla(0.53, 0.80, 0.48, 0.22))
+                                    .border_1()
+                                    .border_color(hsla(0.53, 0.90, 0.65, 0.50))
+                                    .hover(|s| s.bg(hsla(0.53, 0.85, 0.52, 0.35)))
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0x7af4ff))
+                                    .child(translate("Restore speed & close"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.player.update(cx, |p, cx| {
+                                            p.dismiss_confusion_hud(true, cx);
+                                        });
+                                    })),
+                            )
+                        })
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .id("confusion-ok")
+                                .px_3()
+                                .h_8()
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .bg(hsla(0., 0., 1., 0.14))
+                                .hover(|s| s.bg(hsla(0., 0., 1., 0.24)))
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(white())
+                                .child(translate("Keep 0.85x"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.player.update(cx, |p, cx| {
+                                        p.dismiss_confusion_hud(false, cx);
+                                    });
+                                })),
+                        ),
+                )
+                .with_animation(
+                    "confusion-hud-in",
+                    Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+                    |d, t| d.opacity(t),
                 )
                 .into_any_element(),
         )

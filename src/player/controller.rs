@@ -1,4 +1,5 @@
 //! Player controller: owns the mpv instance, stream selection, SponsorBlock, queue and progress.
+use super::mind_reader::{self, CameraStatus, WebcamFrame};
 use super::mpv::{Mpv, MpvEvent, PropValue};
 use crate::api::services::{self, Segment};
 use crate::api::streams;
@@ -11,6 +12,21 @@ use crate::ui::{blocking, toast};
 use gpui_kit::*;
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug)]
+pub struct ConfusionHud {
+    pub timestamp_sec: f64,
+    pub loading: bool,
+    pub text: String,
+    pub prev_speed: Option<f64>,
+}
+
+enum MindWorkerMsg {
+    Status(CameraStatus),
+    Frame(WebcamFrame),
+}
 
 pub enum PlayerEvent {
     Ended,
@@ -95,6 +111,22 @@ pub struct Player {
     pub audio_track: Option<String>,
     /// "Stats for nerds" overlay
     pub show_stats: bool,
+    /// Biometric Mind-Reader Auto-Director (camera strictly OFF by default)
+    pub mind_reader: bool,
+    pub mind_camera_status: CameraStatus,
+    pub cryo_freeze: bool,
+    paused_by_cryo: bool,
+    away_since: Option<Instant>,
+    mind_stop: Option<Arc<AtomicBool>>,
+    mind_task: Option<Task<()>>,
+    mind_mood_pending: bool,
+    last_mood_check: Option<Instant>,
+    last_confusion_at: Option<Instant>,
+    last_laugh_at: Option<Instant>,
+    pub confusion_hud: Option<ConfusionHud>,
+    pub dopamine_clips: Vec<store::DopamineClip>,
+    pub dopamine_flash: Option<String>,
+    dopamine_flash_task: Option<Task<()>>,
 }
 
 impl EventEmitter<PlayerEvent> for Player {}
@@ -194,6 +226,21 @@ impl Player {
             last_activity: std::time::Instant::now(),
             audio_track: None,
             show_stats: false,
+            mind_reader: false,
+            mind_camera_status: CameraStatus::Off,
+            cryo_freeze: false,
+            paused_by_cryo: false,
+            away_since: None,
+            mind_stop: None,
+            mind_task: None,
+            mind_mood_pending: false,
+            last_mood_check: None,
+            last_confusion_at: None,
+            last_laugh_at: None,
+            confusion_hud: None,
+            dopamine_clips: store::dopamine_vault_list(None, 40),
+            dopamine_flash: None,
+            dopamine_flash_task: None,
         }
         .with_cx(cx)
     }
@@ -659,6 +706,12 @@ impl Player {
         self.auto_crop = Default::default();
         self.channel_id = video.channel_id.clone();
         self.audio_track = None;
+        self.confusion_hud = None;
+        self.cryo_freeze = false;
+        self.paused_by_cryo = false;
+        self.away_since = None;
+        self.dopamine_flash = None;
+        self.dopamine_flash_task = None;
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
         }
@@ -1172,6 +1225,11 @@ impl Player {
 
     pub fn set_paused(&mut self, p: bool) {
         self.paused = p;
+        if !p {
+            self.cryo_freeze = false;
+            self.paused_by_cryo = false;
+            self.away_since = None;
+        }
         if let Some(m) = &self.mpv {
             m.set_flag("pause", p);
         }
@@ -1516,6 +1574,346 @@ impl Player {
 
     pub fn highlight(&self) -> Option<&Segment> {
         self.segments.iter().find(|s| s.action == "poi" || s.category == "poi_highlight")
+    }
+
+    // ───── Biometric Mind-Reader Auto-Director ─────
+
+    /// Turns the optional Mind-Reader webcam loop ON or OFF (strictly OFF by default).
+    pub fn toggle_mind_reader(&mut self, cx: &mut Context<Self>) {
+        if self.mind_reader {
+            self.stop_mind_reader(cx);
+        } else {
+            self.start_mind_reader(cx);
+        }
+    }
+
+    pub fn stop_mind_reader(&mut self, cx: &mut Context<Self>) {
+        self.mind_reader = false;
+        self.mind_camera_status = CameraStatus::Off;
+        self.away_since = None;
+        self.mind_mood_pending = false;
+        if let Some(stop) = self.mind_stop.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        self.mind_task = None;
+        if self.cryo_freeze {
+            self.cryo_freeze = false;
+            if self.paused_by_cryo {
+                self.set_paused(false);
+            }
+            self.paused_by_cryo = false;
+        }
+        cx.notify();
+    }
+
+    fn start_mind_reader(&mut self, cx: &mut Context<Self>) {
+        self.mind_reader = true;
+        self.mind_camera_status = CameraStatus::Starting;
+        self.away_since = None;
+        self.cryo_freeze = false;
+        self.paused_by_cryo = false;
+        self.last_mood_check = None;
+        self.mind_mood_pending = false;
+        self.dopamine_clips = store::dopamine_vault_list(None, 40);
+
+        let stop = Arc::new(AtomicBool::new(false));
+        self.mind_stop = Some(stop.clone());
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<MindWorkerMsg>();
+        let tx_status = tx.clone();
+        mind_reader::spawn_webcam_worker(
+            stop.clone(),
+            move |status| {
+                let _ = tx_status.unbounded_send(MindWorkerMsg::Status(status));
+            },
+            move |frame| {
+                let _ = tx.unbounded_send(MindWorkerMsg::Frame(frame));
+            },
+        );
+
+        let task = cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while let Some(msg) = rx.next().await {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let mut latest_frame: Option<WebcamFrame> = None;
+                let mut latest_status: Option<CameraStatus> = None;
+                match msg {
+                    MindWorkerMsg::Status(st) => latest_status = Some(st),
+                    MindWorkerMsg::Frame(f) => latest_frame = Some(f),
+                }
+                while let Ok(extra) = rx.try_recv() {
+                    match extra {
+                        MindWorkerMsg::Status(st) => latest_status = Some(st),
+                        MindWorkerMsg::Frame(f) => latest_frame = Some(f),
+                    }
+                }
+                let ok = this
+                    .update(cx, |p, cx| {
+                        if let Some(st) = latest_status {
+                            p.mind_camera_status = st;
+                            if st == CameraStatus::Unavailable {
+                                p.away_since = None;
+                                if p.cryo_freeze {
+                                    p.cryo_freeze = false;
+                                    if p.paused_by_cryo {
+                                        p.set_paused(false);
+                                    }
+                                    p.paused_by_cryo = false;
+                                }
+                            }
+                            cx.notify();
+                        }
+                        if let Some(frame) = latest_frame {
+                            p.process_mind_frame(frame, cx);
+                        }
+                    })
+                    .is_ok();
+                if !ok {
+                    break;
+                }
+            }
+        });
+        self.mind_task = Some(task);
+        cx.notify();
+    }
+
+    fn process_mind_frame(&mut self, frame: WebcamFrame, cx: &mut Context<Self>) {
+        if !self.mind_reader || self.video.is_none() {
+            return;
+        }
+        let present = mind_reader::detect_viewer_presence(&frame);
+
+        if !present {
+            let start = *self.away_since.get_or_insert_with(Instant::now);
+            if start.elapsed() >= Duration::from_millis(1500) && !self.cryo_freeze {
+                if !self.paused && !self.eof {
+                    self.set_paused(true);
+                    self.paused_by_cryo = true;
+                }
+                self.cryo_freeze = true;
+                cx.notify();
+            }
+            return;
+        }
+
+        self.away_since = None;
+        if self.cryo_freeze {
+            self.cryo_freeze = false;
+            if self.paused_by_cryo {
+                self.set_paused(false);
+            }
+            self.paused_by_cryo = false;
+            cx.notify();
+        }
+
+        if self.paused || self.mind_mood_pending {
+            return;
+        }
+        if store::settings_snapshot().gemini_api_key.trim().is_empty() {
+            return;
+        }
+        if self
+            .last_mood_check
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(12))
+        {
+            return;
+        }
+
+        self.mind_mood_pending = true;
+        self.last_mood_check = Some(Instant::now());
+        cx.spawn(async move |this, cx| {
+            let outcome = blocking(move || {
+                let b64 = mind_reader::encode_png_base64(&frame)
+                    .ok_or_else(|| "PNG encoding failed".to_string())?;
+                assahtout_core::summary::analyze_viewer_mood(&b64)
+            })
+            .await;
+            let _ = this.update(cx, |p, cx| {
+                p.mind_mood_pending = false;
+                if !p.mind_reader {
+                    return;
+                }
+                if let Ok(mood) = outcome {
+                    match mood {
+                        assahtout_core::summary::ViewerMood::Confused => {
+                            let cooled = p
+                                .last_confusion_at
+                                .is_none_or(|t| t.elapsed() >= Duration::from_secs(20));
+                            if cooled {
+                                p.trigger_confusion_assist(cx);
+                            }
+                        }
+                        assahtout_core::summary::ViewerMood::Laughing => {
+                            let cooled = p
+                                .last_laugh_at
+                                .is_none_or(|t| t.elapsed() >= Duration::from_secs(15));
+                            if cooled {
+                                p.last_laugh_at = Some(Instant::now());
+                                p.capture_dopamine_clip("Laugh Peak", cx);
+                            }
+                        }
+                        assahtout_core::summary::ViewerMood::Away
+                        | assahtout_core::summary::ViewerMood::Focused => {}
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Rewinds 15s, drops playback speed to `0.85x`, and pops up a Darija HUD card
+    /// explaining the missed moment (also wired to `Shift+M`).
+    pub fn trigger_confusion_assist(&mut self, cx: &mut Context<Self>) {
+        let Some(video) = self.video.clone() else {
+            return;
+        };
+        let cur_time = self.time;
+        let serial = self.load_serial;
+        self.last_confusion_at = Some(Instant::now());
+
+        let prev_speed = self
+            .confusion_hud
+            .as_ref()
+            .and_then(|h| h.prev_speed)
+            .unwrap_or(self.speed);
+        let saved_prev = if (prev_speed - 0.85).abs() > 0.01 {
+            Some(prev_speed)
+        } else {
+            None
+        };
+
+        let target = (cur_time - 15.0).max(0.0);
+        self.seek_to(target);
+        if self.paused && !self.cryo_freeze {
+            self.set_paused(false);
+        }
+        self.boost = None;
+        self.speed = 0.85;
+        if let Some(m) = &self.mpv {
+            m.set_f64("speed", 0.85);
+        }
+
+        let snippet = self
+            .transcript
+            .as_ref()
+            .map(|idx| assahtout_core::summary::transcript_window(&idx.segments, cur_time, 18.0))
+            .unwrap_or_default();
+
+        self.confusion_hud = Some(ConfusionHud {
+            timestamp_sec: cur_time,
+            loading: true,
+            text: String::new(),
+            prev_speed: saved_prev,
+        });
+        cx.notify();
+
+        let vid = video.id;
+        let title = video.title;
+        cx.spawn(async move |this, cx| {
+            let answer = blocking(move || {
+                assahtout_core::summary::explain_moment_darija(&vid, &title, cur_time, &snippet)
+            })
+            .await;
+            let _ = this.update(cx, |p, cx| {
+                if p.load_serial != serial {
+                    return;
+                }
+                if let Some(hud) = p.confusion_hud.as_mut() {
+                    hud.loading = false;
+                    hud.text = answer;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Closes the Darija Confusion HUD and optionally restores the prior playback speed.
+    pub fn dismiss_confusion_hud(&mut self, restore_speed: bool, cx: &mut Context<Self>) {
+        if let Some(hud) = self.confusion_hud.take() {
+            if restore_speed {
+                let target = hud.prev_speed.unwrap_or(self.base_speed);
+                self.speed = target;
+                if let Some(m) = &self.mpv {
+                    m.set_f64("speed", target);
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    /// Captures the trailing 10s (`[max(0, t-10), t]`) into the persistent Dopamine Vault
+    /// (triggered on laugh/smile detection or `Shift+D`).
+    pub fn capture_dopamine_clip(&mut self, label: &str, cx: &mut Context<Self>) {
+        let Some(video) = self.video.clone() else {
+            return;
+        };
+        let end = self.time.max(0.5);
+        let start = (end - 10.0).max(0.0);
+        let saved = store::dopamine_vault_add(
+            &video.id,
+            &video.title,
+            &video.channel_name,
+            start,
+            end,
+            label,
+        );
+        if saved.is_some() {
+            self.dopamine_clips = store::dopamine_vault_list(None, 40);
+            let flash = format!(
+                "{} {}–{} ({})",
+                translate("Vault saved"),
+                crate::api::json::format_duration(start.round() as u64),
+                crate::api::json::format_duration(end.round() as u64),
+                label
+            );
+            self.dopamine_flash = Some(flash);
+            self.dopamine_flash_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(2600))
+                    .await;
+                let _ = this.update(cx, |p, cx| {
+                    p.dopamine_flash = None;
+                    cx.notify();
+                });
+            }));
+            cx.notify();
+        }
+    }
+
+    /// Replays a saved Dopamine Vault highlight cleanly from `clip.start_sec`.
+    pub fn replay_dopamine_clip(&mut self, clip: &store::DopamineClip, cx: &mut Context<Self>) {
+        if self.video.as_ref().is_some_and(|v| v.id == clip.video_id) {
+            self.seek_to(clip.start_sec);
+            if self.paused {
+                self.set_paused(false);
+            }
+            cx.notify();
+        } else {
+            let item = VideoItem {
+                id: clip.video_id.clone(),
+                title: clip.video_title.clone(),
+                channel_name: clip.channel.clone(),
+                ..Default::default()
+            };
+            self.play(item, Some(clip.start_sec), cx);
+        }
+    }
+
+    /// Deletes one highlight from the persistent Dopamine Vault.
+    pub fn delete_dopamine_clip(&mut self, id: i64, cx: &mut Context<Self>) {
+        store::dopamine_vault_delete(id);
+        self.dopamine_clips.retain(|c| c.id != id);
+        cx.notify();
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        if let Some(stop) = self.mind_stop.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
     }
 }
 

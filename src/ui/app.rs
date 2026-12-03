@@ -1977,6 +1977,11 @@ impl AppView {
                 return;
             }
             let p = player(cx);
+            if p.read(cx).confusion_hud.is_some() {
+                p.update(cx, |pl, cx| pl.dismiss_confusion_hud(false, cx));
+                cx.notify();
+                return;
+            }
             if p.read(cx).search_open {
                 p.update(cx, |pl, cx| pl.set_search_open(false, cx));
                 window.focus(&self.focus, cx);
@@ -2292,6 +2297,12 @@ impl AppView {
             ("n", true) => play_next(window, cx),
             ("s", true) if matches!(self.route, Route::Watch { .. }) => {
                 self.main_view.update(cx, |v, cx| v.toggle_summary(cx));
+            }
+            ("m", true) if matches!(self.route, Route::Watch { .. }) => {
+                player(cx).update(cx, |p, cx| p.trigger_confusion_assist(cx));
+            }
+            ("d", true) if matches!(self.route, Route::Watch { .. }) => {
+                player(cx).update(cx, |p, cx| p.capture_dopamine_clip("Manual Peak", cx));
             }
             _ => {}
         }

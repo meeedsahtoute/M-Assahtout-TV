@@ -537,7 +537,8 @@ const TABLES: &str = "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value
      CREATE TABLE IF NOT EXISTS channel_speed (channel_id TEXT PRIMARY KEY, speed REAL NOT NULL);
      CREATE TABLE IF NOT EXISTS channel_audio_prefs (channel_id TEXT PRIMARY KEY, skip_silence INTEGER NOT NULL DEFAULT 0);
      CREATE TABLE IF NOT EXISTS saved_playlists (playlist_id TEXT PRIMARY KEY, json TEXT NOT NULL, added_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS video_summaries (video_id TEXT NOT NULL, language TEXT NOT NULL, summary TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(video_id, language));";
+CREATE TABLE IF NOT EXISTS video_summaries (video_id TEXT NOT NULL, language TEXT NOT NULL, summary TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(video_id, language));
+CREATE TABLE IF NOT EXISTS dopamine_vault (id INTEGER PRIMARY KEY AUTOINCREMENT, video_id TEXT NOT NULL, video_title TEXT NOT NULL, channel TEXT NOT NULL DEFAULT '', start_sec REAL NOT NULL, end_sec REAL NOT NULL, mood_label TEXT NOT NULL, created_at INTEGER NOT NULL);";
 
 /// Opens the database and checks it. A damaged one (its pages no longer agree
 /// with each other, so lookups can return another row's data) is rebuilt from
@@ -703,6 +704,114 @@ pub fn summary_cache_put(video_id: &str, language: &str, summary: &str) {
          ON CONFLICT(video_id, language) DO UPDATE SET summary = excluded.summary, created_at = excluded.created_at",
         rusqlite::params![video_id, language, summary, chrono::Utc::now().timestamp()],
     );
+}
+
+// ───────────────────────── Dopamine Vault ─────────────────────────
+
+/// Saved highlight clip captured by Mind-Reader laugh detection or `Shift+D`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct DopamineClip {
+    pub id: i64,
+    pub video_id: String,
+    pub video_title: String,
+    pub channel: String,
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub mood_label: String,
+    pub created_at: i64,
+}
+
+/// Lists saved Dopamine Vault highlights, newest first. When `video_id` is
+/// `Some(non_empty)`, filters to highlights from that video.
+pub fn dopamine_vault_list(video_id: Option<&str>, limit: usize) -> Vec<DopamineClip> {
+    let lim = limit.clamp(1, 200) as i64;
+    let conn = db().lock();
+    let filter_id = video_id.map(str::trim).filter(|s| !s.is_empty());
+    let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<DopamineClip> {
+        Ok(DopamineClip {
+            id: r.get(0)?,
+            video_id: r.get(1)?,
+            video_title: r.get(2)?,
+            channel: r.get(3)?,
+            start_sec: r.get(4)?,
+            end_sec: r.get(5)?,
+            mood_label: r.get(6)?,
+            created_at: r.get(7)?,
+        })
+    };
+    if let Some(vid) = filter_id {
+        let Ok(mut st) = conn.prepare(
+            "SELECT id, video_id, video_title, channel, start_sec, end_sec, mood_label, created_at \
+             FROM dopamine_vault WHERE video_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2",
+        ) else {
+            return Vec::new();
+        };
+        st.query_map(rusqlite::params![vid, lim], map_row)
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    } else {
+        let Ok(mut st) = conn.prepare(
+            "SELECT id, video_id, video_title, channel, start_sec, end_sec, mood_label, created_at \
+             FROM dopamine_vault ORDER BY created_at DESC, id DESC LIMIT ?1",
+        ) else {
+            return Vec::new();
+        };
+        st.query_map(rusqlite::params![lim], map_row)
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+}
+
+/// Inserts a highlight clip into the Dopamine Vault and returns the saved row.
+pub fn dopamine_vault_add(
+    video_id: &str,
+    video_title: &str,
+    channel: &str,
+    start_sec: f64,
+    end_sec: f64,
+    mood_label: &str,
+) -> Option<DopamineClip> {
+    let vid = video_id.trim();
+    if vid.is_empty() {
+        return None;
+    }
+    let start = start_sec.max(0.0);
+    let end = end_sec.max(start);
+    let title = if video_title.trim().is_empty() {
+        "Untitled video"
+    } else {
+        video_title.trim()
+    };
+    let label = if mood_label.trim().is_empty() {
+        "Dopamine Peak"
+    } else {
+        mood_label.trim()
+    };
+    let now = chrono::Utc::now().timestamp();
+    let conn = db().lock();
+    conn.execute(
+        "INSERT INTO dopamine_vault (video_id, video_title, channel, start_sec, end_sec, mood_label, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![vid, title, channel.trim(), start, end, label, now],
+    )
+    .ok()?;
+    let id = conn.last_insert_rowid();
+    Some(DopamineClip {
+        id,
+        video_id: vid.to_string(),
+        video_title: title.to_string(),
+        channel: channel.trim().to_string(),
+        start_sec: start,
+        end_sec: end,
+        mood_label: label.to_string(),
+        created_at: now,
+    })
+}
+
+/// Deletes a highlight clip from the Dopamine Vault by ID.
+pub fn dopamine_vault_delete(id: i64) {
+    let conn = db().lock();
+    let _ = conn.execute("DELETE FROM dopamine_vault WHERE id = ?1", rusqlite::params![id]);
 }
 
 // ───────────────────────── subscriptions & profiles ─────────────────────────

@@ -146,13 +146,9 @@ fn api_error(status: u16, body: &Value) -> String {
     }
 }
 
-fn post_model(model: &str, key: &str, prompt: &str) -> Result<(u16, Value), String> {
+fn post_model_body(model: &str, key: &str, body: &Value) -> Result<(u16, Value), String> {
     let url = format!("{API_ROOT}/{model}:generateContent");
-    let body = json!({
-        "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
-        "generationConfig": { "temperature": 0.4, "maxOutputTokens": 900 }
-    });
-    http::post_json_timeout(&url, &body, &[("x-goog-api-key", key)], REQUEST_TIMEOUT)
+    http::post_json_timeout(&url, body, &[("x-goog-api-key", key)], REQUEST_TIMEOUT)
         .map_err(|e| format!("Could not reach Google Gemini: {e:#}. Check the connection or the proxy setting."))
 }
 
@@ -211,10 +207,10 @@ fn discover_model(key: &str) -> Result<Option<String>, String> {
 
 /// Tries each configured Gemini model in order, falling back on HTTP 404/503,
 /// and discovers a live model via `/v1beta/models` if all candidates return 404.
-fn call_gemini(key: &str, prompt: &str) -> Result<(u16, Value), String> {
+fn call_gemini_body(key: &str, payload: &Value) -> Result<(u16, Value), String> {
     let mut last: Option<(u16, Value)> = None;
     for model in MODELS {
-        let (status, body) = post_model(model, key, prompt)?;
+        let (status, body) = post_model_body(model, key, payload)?;
         let try_next = status == 404 || status == 503;
         last = Some((status, body));
         if !try_next {
@@ -224,11 +220,19 @@ fn call_gemini(key: &str, prompt: &str) -> Result<(u16, Value), String> {
     if matches!(&last, Some((404, _))) {
         if let Some(discovered) = discover_model(key)? {
             if !MODELS.contains(&discovered.as_str()) {
-                return post_model(&discovered, key, prompt);
+                return post_model_body(&discovered, key, payload);
             }
         }
     }
     last.ok_or_else(|| "No Gemini models are configured.".to_string())
+}
+
+fn call_gemini(key: &str, prompt: &str) -> Result<(u16, Value), String> {
+    let payload = json!({
+        "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
+        "generationConfig": { "temperature": 0.4, "maxOutputTokens": 900 }
+    });
+    call_gemini_body(key, &payload)
 }
 
 /// Runs summarisation with the cache consulted first unless forced.
@@ -332,6 +336,174 @@ pub fn summarize_video(video_id: &str, title: &str, force_refresh: bool) -> Resu
     Ok(summary)
 }
 
+/// Viewer facial expression classified by Gemini Vision from a webcam sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewerMood {
+    Focused,
+    Confused,
+    Laughing,
+    Away,
+}
+
+/// Parses a one-word mood token returned by Gemini Vision.
+pub fn parse_viewer_mood(raw: &str) -> Option<ViewerMood> {
+    let upper = raw.trim().to_ascii_uppercase();
+    if upper.is_empty() {
+        return None;
+    }
+    if upper.contains("CONFUS") || upper.contains("PUZZL") || upper.contains("FROWN") {
+        Some(ViewerMood::Confused)
+    } else if upper.contains("LAUGH") || upper.contains("SMIL") || upper.contains("DELIGHT") {
+        Some(ViewerMood::Laughing)
+    } else if upper.contains("AWAY") || upper.contains("ABSENT") || upper.contains("NOBODY") {
+        Some(ViewerMood::Away)
+    } else if upper.contains("FOCUS") || upper.contains("NEUTRAL") || upper.contains("WATCH") {
+        Some(ViewerMood::Focused)
+    } else {
+        None
+    }
+}
+
+/// Classifies a single low-res PNG webcam snapshot (`base64` encoded) using Gemini Vision.
+pub fn analyze_viewer_mood(png_base64: &str) -> Result<ViewerMood, String> {
+    let key = store::settings_snapshot().gemini_api_key.trim().to_string();
+    if key.is_empty() {
+        return Err("No Gemini API key configured.".to_string());
+    }
+    if png_base64.trim().is_empty() {
+        return Err("Empty webcam snapshot.".to_string());
+    }
+    let payload = json!({
+        "contents": [{
+            "role": "user",
+            "parts": [
+                {
+                    "text": "Classify the viewer's face expression in this webcam frame as exactly ONE word from: FOCUSED, CONFUSED, LAUGHING, AWAY. \
+                             Use AWAY if no face is visible or they turned completely away. \
+                             Use CONFUSED only if they look visibly puzzled, squinting, or frowning in confusion. \
+                             Use LAUGHING only if they have a clear wide smile or laugh. Otherwise FOCUSED."
+                },
+                {
+                    "inlineData": {
+                        "mimeType": "image/png",
+                        "data": png_base64
+                    }
+                }
+            ]
+        }],
+        "generationConfig": { "temperature": 0.1, "maxOutputTokens": 16 }
+    });
+    let (status, body) = call_gemini_body(&key, &payload)?;
+    if !(200..300).contains(&status) {
+        return Err(api_error(status, &body));
+    }
+    let text = response_text(&body).unwrap_or_default();
+    Ok(parse_viewer_mood(&text).unwrap_or(ViewerMood::Focused))
+}
+
+/// Extracts timed transcript lines inside `[pos_sec - window_sec, pos_sec + 2.0]`.
+pub fn transcript_window(
+    segments: &[transcript::TranscriptSegment],
+    pos_sec: f64,
+    window_sec: f64,
+) -> String {
+    if segments.is_empty() {
+        return String::new();
+    }
+    let pos_ms = (pos_sec.max(0.0) * 1000.0) as u64;
+    let win_ms = (window_sec.max(1.0) * 1000.0) as u64;
+    let start_ms = pos_ms.saturating_sub(win_ms);
+    let end_ms = pos_ms.saturating_add(2_000);
+    let mut out = String::new();
+    for seg in segments {
+        let seg_end = seg.start_ms.saturating_add(seg.duration_ms);
+        if seg_end < start_ms {
+            continue;
+        }
+        if seg.start_ms > end_ms {
+            break;
+        }
+        let line = seg.text.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push('[');
+        out.push_str(&fmt_ts(seg.start_ms));
+        out.push_str("] ");
+        out.push_str(line);
+    }
+    smart_truncate(&out, 2_200)
+}
+
+/// Explains the last ~15 seconds of a video in simple Moroccan Darija (RTL Arabic script).
+/// Uses loaded transcript cues when provided, otherwise falls back to stream captions, and
+/// returns an offline Darija assist card when no Gemini API key is configured.
+pub fn explain_moment_darija(
+    video_id: &str,
+    title: &str,
+    pos_sec: f64,
+    transcript_snippet: &str,
+) -> String {
+    let settings = store::settings_snapshot();
+    let video_title = if title.trim().is_empty() {
+        "Untitled video"
+    } else {
+        title.trim()
+    };
+    let mut snippet = transcript_snippet.trim().to_string();
+    if snippet.is_empty() && !video_id.trim().is_empty() {
+        let pref = if settings.language.trim().is_empty() {
+            "en"
+        } else {
+            settings.language.as_str()
+        };
+        if let Ok(info) = streams::get_streams(video_id.trim()) {
+            if let Ok(index) = transcript::fetch_transcript(&info.captions, pref) {
+                snippet = transcript_window(&index.segments, pos_sec, 18.0);
+            }
+        }
+    }
+
+    let key = settings.gemini_api_key.trim();
+    if !key.is_empty() {
+        let context = if snippet.is_empty() {
+            format!("(لا يوجد نص مكتوب، عنوان الفيديو: {video_title})")
+        } else {
+            snippet.clone()
+        };
+        let ts = fmt_ts((pos_sec.max(0.0) * 1000.0) as u64);
+        let prompt = format!(
+            "The viewer paused/rewound in confusion around {ts} while watching \"{video_title}\".\n\
+             Recent ~15s transcript:\n{context}\n\n\
+             Explain what was just said in very simple, crystal-clear Moroccan Darija using Arabic script (الدارجة المغربية).\n\
+             Keep it super short: 2 to 3 concise sentences or bullet points. Keep technical terms in Latin script. No markdown headings."
+        );
+        let payload = json!({
+            "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
+            "generationConfig": { "temperature": 0.35, "maxOutputTokens": 280 }
+        });
+        if let Ok((status, body)) = call_gemini_body(key, &payload) {
+            if (200..300).contains(&status) {
+                if let Some(answer) = response_text(&body) {
+                    return answer;
+                }
+            }
+        }
+    }
+
+    if snippet.is_empty() {
+        "رجعنا ليك 15 ثانية اللور ونقصنا السرعة لـ 0.85x باش تعاود تسمع هاد اللقطة بشوية.\n(زيد مفتاح Gemini فالإعدادات باش نشرح ليك بالدارجة أوتوماتيكياً)".to_string()
+    } else {
+        let compact = smart_truncate(&snippet, 420);
+        format!(
+            "رجعنا ليك 15 ثانية اللور ونقصنا السرعة لـ 0.85x باش تركز مزيان.\n\nآخر ما تقال فهاد اللحظة:\n{compact}"
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,5 +605,29 @@ mod tests {
             select_discovered_model(&body).as_deref(),
             Some("gemini-2.5-flash-preview")
         );
+    }
+
+    #[test]
+    fn parses_viewer_mood_tokens() {
+        assert_eq!(parse_viewer_mood("CONFUSED"), Some(ViewerMood::Confused));
+        assert_eq!(parse_viewer_mood("smiling / laughing."), Some(ViewerMood::Laughing));
+        assert_eq!(parse_viewer_mood("away (nobody)"), Some(ViewerMood::Away));
+        assert_eq!(parse_viewer_mood("Focused"), Some(ViewerMood::Focused));
+        assert_eq!(parse_viewer_mood(""), None);
+    }
+
+    #[test]
+    fn extracts_transcript_window_around_position() {
+        let segs = vec![
+            transcript::TranscriptSegment { start_ms: 5_000, duration_ms: 3_000, text: "too early".into() },
+            transcript::TranscriptSegment { start_ms: 28_000, duration_ms: 4_000, text: "right here".into() },
+            transcript::TranscriptSegment { start_ms: 35_000, duration_ms: 4_000, text: "just now".into() },
+            transcript::TranscriptSegment { start_ms: 50_000, duration_ms: 4_000, text: "future".into() },
+        ];
+        let win = transcript_window(&segs, 36.0, 15.0);
+        assert!(!win.contains("too early"));
+        assert!(win.contains("[0:28] right here"));
+        assert!(win.contains("[0:35] just now"));
+        assert!(!win.contains("future"));
     }
 }
