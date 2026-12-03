@@ -1,12 +1,15 @@
 package com.assahtout.tv.ui
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,12 +32,15 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -466,8 +472,36 @@ fun TvTextField(
 }
 
 /**
+ * Computes damped scroll-velocity inertia tilt in degrees for LazyColumn / LazyRow feeds.
+ */
+@Composable
+fun rememberScrollInertiaTilt(listState: LazyListState, maxDegrees: Float = 2.6f): Float {
+    var targetTilt by remember(listState) { mutableFloatStateOf(0f) }
+    LaunchedEffect(listState) {
+        var lastPos = listState.firstVisibleItemIndex * 1000 + listState.firstVisibleItemScrollOffset
+        snapshotFlow { listState.firstVisibleItemIndex * 1000 + listState.firstVisibleItemScrollOffset }
+            .collect { pos ->
+                val delta = pos - lastPos
+                lastPos = pos
+                targetTilt = if (delta == 0) 0f else (delta / 120f).coerceIn(-maxDegrees, maxDegrees)
+                delay(70L)
+                targetTilt = 0f
+            }
+    }
+    val tilt by animateFloatAsState(
+        targetValue = targetTilt,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "scroll_inertia_tilt"
+    )
+    return tilt
+}
+
+/**
  * Cobalt 16:9 Landscape Video Card (exact 260.dp x 146.dp thumbnail for 1080p TV xhdpi):
- * - 3.dp solid #FFFFFF focus border + 1.04x GPU scale applied STRICTLY to the thumbnail Box
+ * - Apple TV-style 3D perspective tilt, spring elevation, and dynamic edge spotlight glow on focus
  * - Never wraps text lines below in a focus border
  * - Explicit Coil 520x292 RGB_565 downscaling + 400ms speculative stream prefetch
  */
@@ -490,11 +524,15 @@ fun TvLandscapeVideoCard(
         }
     }
 
-    val thumbScale by animateFloatAsState(
-        targetValue = if (focused) 1.04f else 1f,
-        animationSpec = tween(durationMillis = 110),
-        label = "cobalt_landscape_thumb_scale"
+    val focusProgress by animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = 420f
+        ),
+        label = "cobalt_landscape_focus_spring"
     )
+    val thumbScale = 1f + 0.055f * focusProgress
     val resumeFraction = remember(progress) {
         if (progress != null && progress.duration > 0.0) {
             (progress.progress / progress.duration).toFloat().coerceIn(0f, 1f)
@@ -558,12 +596,29 @@ fun TvLandscapeVideoCard(
                     .height(146.dp)
                     .zIndex(if (focused) 2f else 0f)
                     .graphicsLayer {
+                        cameraDistance = 12f * density
                         scaleX = thumbScale
                         scaleY = thumbScale
+                        rotationX = 2.6f * focusProgress
+                        rotationY = -2.0f * focusProgress
+                        translationY = -4.dp.toPx() * focusProgress
                     }
                     .then(
-                        if (focused) Modifier.border(3.dp, Color.White, ThumbShape)
-                        else Modifier
+                        if (focusProgress > 0.02f) {
+                            Modifier.border(
+                                width = 3.dp,
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.95f * focusProgress),
+                                        Color(0xFFCCCCCC).copy(alpha = 0.78f * focusProgress),
+                                        Color.White.copy(alpha = 0.98f * focusProgress)
+                                    )
+                                ),
+                                shape = ThumbShape
+                            )
+                        } else {
+                            Modifier
+                        }
                     )
                     .clip(ThumbShape)
                     .background(Color(0xFF1E1E1E))
@@ -575,6 +630,22 @@ fun TvLandscapeVideoCard(
                     filterQuality = FilterQuality.Low,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (focusProgress > 0.02f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.14f * focusProgress),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(72f, 36f),
+                                    radius = 240f
+                                )
+                            )
+                    )
+                }
                 if (video.isLive) {
                     Box(
                         modifier = Modifier
@@ -900,11 +971,15 @@ fun VideoCard(
         }
     }
 
-    val focusScale by animateFloatAsState(
-        targetValue = if (focused) 1.03f else 1f,
-        animationSpec = tween(durationMillis = 110),
-        label = "video_card_scale"
+    val focusProgress by animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = 420f
+        ),
+        label = "video_card_spring"
     )
+    val focusScale = 1f + 0.05f * focusProgress
     val resumeFraction = remember(progress) {
         if (progress != null && progress.duration > 0.0) {
             (progress.progress / progress.duration).toFloat().coerceIn(0f, 1f)
@@ -944,9 +1019,14 @@ fun VideoCard(
     Surface(
         onClick = onClick,
         modifier = modifier
+            .zIndex(if (focused) 2f else 0f)
             .graphicsLayer {
+                cameraDistance = 12f * density
                 scaleX = focusScale
                 scaleY = focusScale
+                rotationX = 2.4f * focusProgress
+                rotationY = -1.8f * focusProgress
+                translationY = -3.dp.toPx() * focusProgress
             }
             .onFocusChanged { focused = it.isFocused }
             .onKeyEvent { ev ->
@@ -978,8 +1058,21 @@ fun VideoCard(
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
                     .then(
-                        if (focused) Modifier.border(2.5.dp, StColors.FocusRing, ThumbShape)
-                        else Modifier
+                        if (focusProgress > 0.02f) {
+                            Modifier.border(
+                                width = 2.5.dp,
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        StColors.FocusRing.copy(alpha = 0.96f * focusProgress),
+                                        Color(0xFFCCCCCC).copy(alpha = 0.75f * focusProgress),
+                                        StColors.FocusRing.copy(alpha = 0.96f * focusProgress)
+                                    )
+                                ),
+                                shape = ThumbShape
+                            )
+                        } else {
+                            Modifier
+                        }
                     )
                     .clip(ThumbShape)
                     .background(StColors.Surface)
@@ -991,6 +1084,22 @@ fun VideoCard(
                     filterQuality = FilterQuality.Low,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (focusProgress > 0.02f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.14f * focusProgress),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(72f, 36f),
+                                    radius = 240f
+                                )
+                            )
+                    )
+                }
                 if (video.isLive) {
                     Box(
                         modifier = Modifier

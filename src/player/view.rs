@@ -1975,11 +1975,12 @@ impl PlayerView {
                     )
                     .child({
                         let ambient = store::settings_snapshot().ambient_mode;
-                        row("m-amb".into(), Some("sun"), translate("Ambient mode").into(), Some(translate(if ambient { "On" } else { "Off" }).into()), false).on_click(cx.listener(move |t, _, _, cx| {
+                        row("m-amb".into(), Some("sun"), translate("Ambilight").into(), Some(translate(if ambient { "On" } else { "Off" }).into()), false).on_click(cx.listener(move |t, _, _, cx| {
                             store::update_settings(|s| s.ambient_mode = !ambient);
                             t.player.update(cx, |p, cx| {
                                 if ambient {
                                     p.ambient = None;
+                                    p.ambient_edges = None;
                                 }
                                 cx.notify()
                             });

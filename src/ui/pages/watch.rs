@@ -1509,29 +1509,185 @@ impl Render for WatchPage {
             .children(chat_panel)
             .children(queue_panel)
             .children(related);
-        // ambient mode: a soft glow in the picture's colours around the player
-        let glow = (!theater && settings.ambient_mode)
-            .then(|| crate::player::controller::player(cx).read(cx).ambient)
+        let p = pal(cx);
+        let player_h_f32: f32 = f32::from(player_h);
+        let dock_threshold = (player_h_f32 * 0.72).max(240.0);
+        let fullscreen = cx.global::<UiState>().fullscreen;
+        let current_video_id = player(cx).read(cx).video.as_ref().map(|v| v.id.clone());
+        let watch_mini_progress = cx.default_global::<crate::ui::app::WatchMiniState>().progress;
+        let page_id = cx.entity().entity_id();
+        let scroll_handle = self.scroll.clone();
+        let scroll_tracker = canvas(
+            move |_, window, cx| {
+                let scrolled_y: f32 = (-f32::from(scroll_handle.offset().y)).max(0.0);
+                let now = std::time::Instant::now();
+                let vid = current_video_id.clone();
+                let mut need_notify = false;
+                let mut need_top = false;
+                {
+                    let wm = cx.default_global::<crate::ui::app::WatchMiniState>();
+                    if wm.scroll_to_top {
+                        wm.scroll_to_top = false;
+                        wm.dismissed = false;
+                        need_top = true;
+                        need_notify = true;
+                    }
+                    if wm.video_id != vid {
+                        wm.video_id = vid.clone();
+                        wm.dismissed = false;
+                        wm.active = false;
+                        wm.progress = 0.0;
+                        wm.last_frame = Some(now);
+                        need_notify = true;
+                    }
+                    if scrolled_y <= dock_threshold * 0.85 && wm.dismissed {
+                        wm.dismissed = false;
+                    }
+                    let want_float = !theater
+                        && !fullscreen
+                        && vid.is_some()
+                        && scrolled_y > dock_threshold
+                        && !wm.dismissed;
+                    if wm.active != want_float {
+                        wm.active = want_float;
+                        need_notify = true;
+                    }
+                    let target = if want_float { 1.0 } else { 0.0 };
+                    let prev_slot = wm.progress <= 0.05;
+                    let gap = target - wm.progress;
+                    if gap.abs() < 0.004 {
+                        if wm.progress != target {
+                            wm.progress = target;
+                            need_notify = true;
+                        }
+                    } else {
+                        let dt = wm
+                            .last_frame
+                            .map(|t| now.duration_since(t).as_secs_f32().clamp(0.001, 0.05))
+                            .unwrap_or(0.016);
+                        wm.progress += gap * (1.0 - (-dt / 0.055).exp());
+                        window.request_animation_frame();
+                        need_notify = true;
+                    }
+                    wm.last_frame = Some(now);
+                    if (wm.progress <= 0.05) != prev_slot {
+                        need_notify = true;
+                    }
+                }
+                if need_top {
+                    scroll_page_key("home", false, window);
+                }
+                if need_notify {
+                    cx.notify(page_id);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0();
+
+        // Cinema Ambilight: directional left/right/top backlight + diffused perimeter glow
+        let pl_ref = player(cx).read(cx);
+        let ambilight_on = !theater && settings.ambient_mode;
+        let glow = ambilight_on
+            .then_some(pl_ref.ambient)
             .flatten()
             .map(|c| {
                 let mut h: Hsla = c.into();
-                h.a = if pal(cx).dark { 0.55 } else { 0.35 };
+                h.a = if p.dark { 0.52 } else { 0.32 };
                 h
             });
-        let player_box = div()
+        let edges = ambilight_on
+            .then_some(pl_ref.ambient_edges)
+            .flatten()
+            .map(|(l, r, top)| {
+                let alpha = if p.dark { 0.38 } else { 0.22 };
+                let to_h = |c: Rgba| {
+                    let mut h: Hsla = c.into();
+                    h.a = alpha;
+                    h
+                };
+                (to_h(l), to_h(r), to_h(top))
+            });
+        let player_slot_view: AnyElement = if watch_mini_progress > 0.05 {
+            div()
+                .id("watch-mini-placeholder")
+                .size_full()
+                .bg(if p.dark { rgb(0x141414) } else { rgb(0xebebeb) })
+                .border_1()
+                .border_color(p.border)
+                .rounded_xl()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .cursor_pointer()
+                .on_click(|_, _, cx| {
+                    cx.default_global::<crate::ui::app::WatchMiniState>().scroll_to_top = true;
+                    cx.refresh_windows();
+                })
+                .child(icon("picture-in-picture").size_8().text_color(p.text2))
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text2).child(translate("Playing in mini-player")))
+                .child(pill("watch-return-top", Some("arrow-up"), translate("Back to top"), cx))
+                .into_any_element()
+        } else {
+            crate::ui::slot::player_slot(cx).into_any_element()
+        };
+        let player_core = div()
             .w(if theater { vp.width } else { primary_w })
             .h(player_h)
             .flex_none()
             .when(!theater, |d| d.rounded_xl().overflow_hidden())
             .when_some(glow, |d, color| {
-                d.shadow(vec![BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(90.), spread_radius: px(12.), inset: false }])
+                d.shadow(vec![BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(95.), spread_radius: px(14.), inset: false }])
             })
-            .child(crate::ui::slot::player_slot(cx));
+            .child(player_slot_view);
+        let player_box = div()
+            .relative()
+            .w(if theater { vp.width } else { primary_w })
+            .h(player_h)
+            .flex_none()
+            .when_some(edges, |d, (lc, rc, tc)| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(-14.))
+                        .bottom(px(8.))
+                        .left(px(-22.))
+                        .w(px(140.))
+                        .rounded_full()
+                        .shadow(vec![BoxShadow { color: lc, offset: point(px(-18.), px(0.)), blur_radius: px(110.), spread_radius: px(18.), inset: false }]),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-14.))
+                        .bottom(px(8.))
+                        .right(px(-22.))
+                        .w(px(140.))
+                        .rounded_full()
+                        .shadow(vec![BoxShadow { color: rc, offset: point(px(18.), px(0.)), blur_radius: px(110.), spread_radius: px(18.), inset: false }]),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-24.))
+                        .left(px(40.))
+                        .right(px(40.))
+                        .h(px(90.))
+                        .rounded_full()
+                        .shadow(vec![BoxShadow { color: tc, offset: point(px(0.), px(-14.)), blur_radius: px(100.), spread_radius: px(14.), inset: false }]),
+                )
+            })
+            .child(player_core);
 
         let body = if theater {
             div()
+                .relative()
                 .flex()
                 .flex_col()
+                .child(scroll_tracker)
                 .child(div().w_full().bg(black()).flex().justify_center().child(player_box))
                 .child(
                     div()
@@ -1545,6 +1701,7 @@ impl Render for WatchPage {
                 )
         } else {
             div()
+                .relative()
                 .flex()
                 .justify_center()
                 .gap_6()
@@ -1554,6 +1711,7 @@ impl Render for WatchPage {
                 .when(!two_col, |d| d.flex_col())
                 .child(div().flex().flex_col().w(primary_w).flex_none().child(player_box).child(primary_info))
                 .child(secondary)
+                .child(scroll_tracker)
         };
         page_scroll("watch-scroll", &self.scroll).child(body).into_any_element()
     }

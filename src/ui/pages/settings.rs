@@ -572,7 +572,7 @@ impl SettingsPage {
             .child(row("Most replayed graph", "Heat line above the seek bar", switch("heat", s.show_heatmap, |s, v| s.show_heatmap = v, cx), cx))
             .child(row("Jump ahead", "Button to skip to the most replayed part", switch("jump", s.jump_ahead, |s, v| s.jump_ahead = v, cx), cx))
             .child(row("Enhanced bitrate", "Picks the highest-bitrate stream YouTube offers for the chosen quality", switch("ebr", s.enhanced_bitrate, |s, v| s.enhanced_bitrate = v, cx), cx))
-            .child(row("Ambient mode", "Soft glow of the video's colors around the player", switch("amb", s.ambient_mode, |s, v| s.ambient_mode = v, cx), cx))
+            .child(row("Ambilight", "Soft cinema backlight matching the video's scene colors", switch("amb", s.ambient_mode, |s, v| s.ambient_mode = v, cx), cx))
             .child(row(
                 "Annotations",
                 "Notes and links on older videos, restored from the Annotations Restored archive",

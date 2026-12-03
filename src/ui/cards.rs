@@ -289,6 +289,31 @@ fn prefetch_hover(id: &str) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
     }
 }
 
+fn card_spotlight_state() -> &'static Mutex<HashMap<String, (f32, f32)>> {
+    static SPOT: OnceLock<Mutex<HashMap<String, (f32, f32)>>> = OnceLock::new();
+    SPOT.get_or_init(Default::default)
+}
+
+fn card_parallax_offset(id: &str) -> (f32, f32) {
+    card_spotlight_state().lock().get(id).copied().unwrap_or((0.0, 0.0))
+}
+
+fn record_card_parallax(id: &str, nx: f32, ny: f32) -> bool {
+    let nx = nx.clamp(-1.0, 1.0);
+    let ny = ny.clamp(-1.0, 1.0);
+    let mut map = card_spotlight_state().lock();
+    if let Some(&(ox, oy)) = map.get(id) {
+        if (nx - ox).abs() + (ny - oy).abs() < 0.08 {
+            return false;
+        }
+    }
+    if map.len() > 64 && !map.contains_key(id) {
+        map.clear();
+    }
+    map.insert(id.to_string(), (nx, ny));
+    true
+}
+
 pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App) -> AnyElement {
     if v.is_short {
         return shorts_card(v, width.min(px(240.)), cx);
@@ -300,6 +325,59 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
     let channel_route = v.channel_id.clone().map(Route::Channel);
     let meta = meta_line(v);
     let show_avatar = show_channel && !store::settings_snapshot().hide_channel_avatars;
+    let spot = card_parallax_offset(&v.id);
+    let card_w_f = f32::from(width).max(1.0);
+    let card_h_f = f32::from(h).max(1.0);
+    let hover_shadow = BoxShadow {
+        color: hsla(0., 0., 0., if p.dark { 0.45 } else { 0.16 }),
+        offset: point(px(-spot.0 * 4.0), px(8.0 - spot.1 * 3.0)),
+        blur_radius: px(24.),
+        spread_radius: px(1.),
+        inset: false,
+    };
+    let thumb_wrap = div()
+        .id(SharedString::from(format!("vct-{}", v.id)))
+        .relative()
+        .w(width)
+        .h(h)
+        .rounded(px(12.) * (store::settings_snapshot().thumb_radius / 12.0))
+        .border_1()
+        .border_color(hsla(0., 0., 1., 0.0))
+        .group_hover("card", move |s| {
+            s.mt(px(-2. + spot.1 * 2.0))
+                .ml(px(spot.0 * 2.5))
+                .border_color(hsla(0., 0., 1., if p.dark { 0.34 } else { 0.22 }))
+                .shadow(vec![hover_shadow])
+        })
+        .on_mouse_move({
+            let vid = v.id.clone();
+            move |ev: &MouseMoveEvent, _, cx| {
+                let x: f32 = ev.position.x.into();
+                let y: f32 = ev.position.y.into();
+                let nx = ((x % card_w_f) / card_w_f) * 2.0 - 1.0;
+                let ny = ((y % card_h_f) / card_h_f) * 2.0 - 1.0;
+                if record_card_parallax(&vid, nx, ny) {
+                    cx.refresh_windows();
+                }
+            }
+        })
+        .child(thumbnail(v, thumb, width, h, px(12.), cx))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_4()
+                .right_4()
+                .h(px(2.))
+                .rounded_full()
+                .opacity(0.0)
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(hsla(0., 0., 1., 0.0), 0.),
+                    linear_color_stop(hsla(0., 0., 1., 0.72), 0.5),
+                ))
+                .group_hover("card", |s| s.opacity(1.0)),
+        );
     div()
         .id(SharedString::from(format!("vc-{}", v.id)))
         .on_hover(prefetch_hover(&v.id))
@@ -311,7 +389,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
         .group("card")
         .on_aux_click(middle_click_tab(route.clone()))
         .on_click(move |_, window, cx| navigate(route.clone(), window, cx))
-        .child(thumbnail(v, thumb, width, h, px(12.), cx))
+        .child(thumb_wrap)
         .child(
             div()
                 .flex()
@@ -789,13 +867,35 @@ pub fn cobalt_shelf_card(id_prefix: &str, item: &Item, square: bool, focused: bo
             let meta = cobalt_meta_line(v);
             let v_menu = v.clone();
             let thumb_box = div()
+                .relative()
                 .w(frame_w)
                 .h(frame_h)
                 .px(px(3.))
                 .py(px(3.))
                 .rounded(px(15.))
                 .bg(ring_color)
-                .when(!focused, |d| d.hover(|s| s.bg(hsla(0., 0., 1., 0.45))))
+                .when(focused, |d| {
+                    d.mt(px(-3.)).shadow(vec![BoxShadow {
+                        color: hsla(0., 0., 1., 0.24),
+                        offset: point(px(0.), px(6.)),
+                        blur_radius: px(22.),
+                        spread_radius: px(1.),
+                        inset: false,
+                    }])
+                })
+                .when(!focused, |d| {
+                    d.hover(|s| {
+                        s.mt(px(-2.))
+                            .bg(hsla(0., 0., 1., 0.55))
+                            .shadow(vec![BoxShadow {
+                                color: hsla(0., 0., 0., 0.45),
+                                offset: point(px(0.), px(8.)),
+                                blur_radius: px(20.),
+                                spread_radius: px(1.),
+                                inset: false,
+                            }])
+                    })
+                })
                 .child(thumbnail(v, thumb, w, h, px(12.), cx));
 
             let mut text_col = div()

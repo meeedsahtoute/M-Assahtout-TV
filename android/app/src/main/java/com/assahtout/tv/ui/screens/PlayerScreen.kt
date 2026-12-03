@@ -8,9 +8,12 @@ import android.speech.RecognizerIntent
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.WindowManager
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -95,6 +98,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.assahtout.tv.R
+import com.assahtout.tv.core.AppRuntime
 import com.assahtout.tv.core.ChatMessageDto
 import com.assahtout.tv.core.CommentDto
 import com.assahtout.tv.core.LyricsEngine
@@ -117,9 +121,11 @@ import com.assahtout.tv.ui.TvTextField
 import com.assahtout.tv.ui.VideoCard
 import com.assahtout.tv.ui.formatCompactCount
 import com.assahtout.tv.ui.formatDurationSecs
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class DrawerTab(val label: String) {
     CONTROLS("Quick Controls"),
@@ -202,6 +208,63 @@ fun PlayerScreen(
     var sleepRemainingSecs by remember { mutableIntStateOf(0) }
     var sleepDialogOpen by remember { mutableStateOf(false) }
     var sleepTriggered by remember { mutableStateOf(false) }
+
+    // Cinema Ambilight edge colors sampled once per video from thumbnail
+    var ambientLeftTarget by remember(currentVideo.id) { mutableStateOf(Color(0xFF1A1A2E)) }
+    var ambientRightTarget by remember(currentVideo.id) { mutableStateOf(Color(0xFF1A1A2E)) }
+    var ambientTopTarget by remember(currentVideo.id) { mutableStateOf(Color(0xFF222238)) }
+    val ambientLeft by animateColorAsState(
+        targetValue = if (settings.ambientMode) ambientLeftTarget else Color.Transparent,
+        animationSpec = tween(durationMillis = 900),
+        label = "ambilight_left"
+    )
+    val ambientRight by animateColorAsState(
+        targetValue = if (settings.ambientMode) ambientRightTarget else Color.Transparent,
+        animationSpec = tween(durationMillis = 900),
+        label = "ambilight_right"
+    )
+    val ambientTop by animateColorAsState(
+        targetValue = if (settings.ambientMode) ambientTopTarget else Color.Transparent,
+        animationSpec = tween(durationMillis = 900),
+        label = "ambilight_top"
+    )
+
+    LaunchedEffect(currentVideo.id, currentVideo.thumbnail, settings.ambientMode) {
+        if (!settings.ambientMode) return@LaunchedEffect
+        val thumb = currentVideo.thumbnail.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = ImageRequest.Builder(context)
+                    .data(thumb)
+                    .size(32, 18)
+                    .allowHardware(false)
+                    .bitmapConfig(Bitmap.Config.ARGB_8888)
+                    .build()
+                val bmp = (AppRuntime.imageLoader(context).execute(req).drawable as? BitmapDrawable)?.bitmap
+                    ?: return@runCatching
+                fun avgEdge(x0: Int, x1: Int, y0: Int, y1: Int): Color {
+                    var r = 0L; var g = 0L; var b = 0L; var n = 0L
+                    for (y in y0..y1) {
+                        for (x in x0..x1) {
+                            val px = bmp.getPixel(x.coerceIn(0, bmp.width - 1), y.coerceIn(0, bmp.height - 1))
+                            r += (px shr 16) and 0xFF
+                            g += (px shr 8) and 0xFF
+                            b += px and 0xFF
+                            n += 1L
+                        }
+                    }
+                    if (n == 0L) return Color(0xFF1A1A2E)
+                    val boost: (Long) -> Float = { v -> ((v.toFloat() / n) / 255f * 1.3f).coerceIn(0.05f, 1f) }
+                    return Color(boost(r), boost(g), boost(b), 1f)
+                }
+                val w = bmp.width
+                val h = bmp.height
+                ambientLeftTarget = avgEdge(0, (w / 5).coerceAtLeast(1), 0, (h - 1).coerceAtLeast(0))
+                ambientRightTarget = avgEdge((w * 4 / 5).coerceAtMost(w - 1), (w - 1).coerceAtLeast(0), 0, (h - 1).coerceAtLeast(0))
+                ambientTopTarget = avgEdge(0, (w - 1).coerceAtLeast(0), 0, (h / 4).coerceAtLeast(1))
+            }
+        }
+    }
 
     val rootFocus = remember { FocusRequester() }
     val drawerFocus = remember { FocusRequester() }
@@ -803,6 +866,38 @@ fun PlayerScreen(
                         },
                         modifier = Modifier.fillMaxSize()
                     )
+                }
+
+                // 1b. Dynamic Cinema Ambilight edge aura (radial low-CPU glow along cinema margins)
+                if (settings.ambientMode) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(1f)
+                    ) {
+                        val edgeRadius = size.maxDimension * 0.55f
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(ambientLeft.copy(alpha = 0.24f), Color.Transparent),
+                                center = Offset(0f, size.height * 0.5f),
+                                radius = edgeRadius
+                            )
+                        )
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(ambientRight.copy(alpha = 0.24f), Color.Transparent),
+                                center = Offset(size.width, size.height * 0.5f),
+                                radius = edgeRadius
+                            )
+                        )
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(ambientTop.copy(alpha = 0.20f), Color.Transparent),
+                                center = Offset(size.width * 0.5f, 0f),
+                                radius = edgeRadius * 0.9f
+                            )
+                        )
+                    }
                 }
 
                 // 2. Buffering / Error indicator
@@ -1491,6 +1586,17 @@ fun PlayerScreen(
                                                         }
                                                         item {
                                                             TvButton(label = "Loop: ${if (pState.loopVideo) "ON" else "OFF"}", selected = pState.loopVideo, onClick = { controller.toggleLoop() })
+                                                        }
+                                                        item {
+                                                            TvButton(
+                                                                label = "Ambilight: ${if (settings.ambientMode) "ON" else "OFF"}",
+                                                                selected = settings.ambientMode,
+                                                                onClick = {
+                                                                    val next = settings.copy(ambientMode = !settings.ambientMode)
+                                                                    settings = next
+                                                                    scope.launch { NativeBridge.updateSettings(next) }
+                                                                }
+                                                            )
                                                         }
                                                     }
                                                 }

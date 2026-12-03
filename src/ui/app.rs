@@ -64,6 +64,18 @@ pub struct UiState {
 }
 impl Global for UiState {}
 
+/// State coordinating the scroll-driven floating mini-player on WatchPage.
+#[derive(Clone, Default)]
+pub struct WatchMiniState {
+    pub active: bool,
+    pub progress: f32,
+    pub dismissed: bool,
+    pub scroll_to_top: bool,
+    pub last_frame: Option<std::time::Instant>,
+    pub video_id: Option<String>,
+}
+impl Global for WatchMiniState {}
+
 const COLLAPSED_SIDEBAR_WIDTH: f32 = 72.0;
 
 pub struct AppHandle(pub WeakEntity<AppView>);
@@ -2776,11 +2788,100 @@ impl AppView {
         )
     }
 
+    fn render_watch_mini_player(&mut self, video: crate::api::types::VideoItem, progress: f32, cx: &mut Context<Self>) -> AnyElement {
+        let p = pal(cx);
+        let paused = player(cx).read(cx).paused;
+        let ease = 1.0 - (1.0 - progress.clamp(0.0, 1.0)).powi(3);
+        let w = 360.0 * (0.90 + 0.10 * ease);
+        let h = w * 9.0 / 16.0;
+        let bottom = -240.0 + 262.0 * ease;
+        let glass_bg = if p.dark { hsla(0., 0., 0.09, 0.90) } else { hsla(0., 0., 0.97, 0.93) };
+        let glass_border = if p.dark { hsla(0., 0., 1., 0.16) } else { hsla(0., 0., 0., 0.12) };
+
+        div()
+            .id("watch-scroll-mini")
+            .absolute()
+            .right(px(22.))
+            .bottom(px(bottom))
+            .w(px(w))
+            .opacity(ease)
+            .rounded_xl()
+            .overflow_hidden()
+            .bg(glass_bg)
+            .border_1()
+            .border_color(glass_border)
+            .shadow(vec![BoxShadow {
+                color: hsla(0., 0., 0., 0.55 * ease),
+                offset: point(px(0.), px(12.)),
+                blur_radius: px(32.),
+                spread_radius: px(2.),
+                inset: false,
+            }])
+            .child(div().w_full().h(px(h)).child(self.mini_view.clone()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .child(
+                        div()
+                            .id("watch-mini-meta")
+                            .flex_1()
+                            .min_w_0()
+                            .cursor_pointer()
+                            .on_click(|_, _, cx| {
+                                cx.default_global::<WatchMiniState>().scroll_to_top = true;
+                                cx.refresh_windows();
+                            })
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).truncate().child(video.title.clone()))
+                            .child(div().text_xs().text_color(p.text2).truncate().child(video.channel_name.clone())),
+                    )
+                    .child(
+                        icon_button("watch-mini-pp", if paused { "play" } else { "pause" }, cx)
+                            .size_8()
+                            .on_click(|_, _, cx| {
+                                player(cx).update(cx, |p, cx| {
+                                    p.toggle_pause();
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .child(
+                        icon_button("watch-mini-top", "arrow-up", cx)
+                            .size_8()
+                            .on_click(|_, _, cx| {
+                                cx.default_global::<WatchMiniState>().scroll_to_top = true;
+                                cx.refresh_windows();
+                            }),
+                    )
+                    .child(
+                        icon_button("watch-mini-close", "x", cx)
+                            .size_8()
+                            .on_click(|_, _, cx| {
+                                let wm = cx.default_global::<WatchMiniState>();
+                                wm.dismissed = true;
+                                wm.active = false;
+                                cx.refresh_windows();
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn render_mini_player(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = pal(cx);
         let pl = player(cx);
         let video = pl.read(cx).video.clone()?;
-        if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
+        if matches!(self.route, Route::Shorts(_)) {
+            return None;
+        }
+        if matches!(self.route, Route::Watch { .. }) {
+            let progress = cx.default_global::<WatchMiniState>().progress;
+            if progress > 0.02 {
+                return Some(self.render_watch_mini_player(video, progress, cx));
+            }
             return None;
         }
         let id = video.id.clone();
@@ -3455,7 +3556,14 @@ impl Render for AppView {
         if !is_shorts {
             crate::player::shorts_preload::clear();
         }
-        let has_slot = matches!(self.route, Route::Watch { .. } | Route::Shorts(_));
+        if !is_watch {
+            let wm = cx.default_global::<WatchMiniState>();
+            if wm.active || wm.progress > 0.0 || wm.dismissed || wm.scroll_to_top {
+                *wm = WatchMiniState::default();
+            }
+        }
+        let watch_mini_progress = if is_watch { cx.default_global::<WatchMiniState>().progress } else { 0.0 };
+        let has_slot = is_shorts || (is_watch && watch_mini_progress <= 0.05);
         let page_id = self.page.entity_id();
         let page_area = div()
             .relative()

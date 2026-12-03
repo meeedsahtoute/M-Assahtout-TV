@@ -33,6 +33,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -470,6 +471,7 @@ fun HomeScreen(
             }
 
             else -> {
+                val verticalInertia = com.assahtout.tv.ui.rememberScrollInertiaTilt(listState, maxDegrees = 2.4f)
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -482,9 +484,18 @@ fun HomeScreen(
                         contentType = { _, shelf -> shelf.kind.name }
                     ) { shelfIdx, shelf ->
                         val rowState = rowStates[shelfIdx.coerceIn(0, rowStates.lastIndex)]
+                        val rowInertia = com.assahtout.tv.ui.rememberScrollInertiaTilt(rowState, maxDegrees = 2.0f)
                         val firstCardRequester = shelfFirstCardRequesters[shelfIdx.coerceIn(0, shelfFirstCardRequesters.lastIndex)]
 
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    cameraDistance = 14f * density
+                                    rotationX = verticalInertia
+                                    rotationY = rowInertia
+                                }
+                        ) {
                             Text(
                                 text = shelf.title,
                                 color = Color.White,

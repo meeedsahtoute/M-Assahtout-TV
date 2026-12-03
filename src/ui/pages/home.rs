@@ -715,13 +715,14 @@ impl Render for HomePage {
                 .child(empty_state("tv", "Nothing here yet", "", cx))
                 .into_any_element(),
             Load::Ready(_) => {
+                let inertia = crate::ui::widgets::scroll_inertia("home-scroll");
                 let mut col = div()
                     .flex()
                     .flex_col()
                     .w_full()
                     .pt_2()
                     .pb_24()
-                    .gap(px(22.));
+                    .gap(px(22. + inertia.abs() * 8.));
 
                 for (r_idx, shelf) in self.shelves.iter().enumerate() {
                     let active_c = self.active_col.get(r_idx).copied().unwrap_or(0);

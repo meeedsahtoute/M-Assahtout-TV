@@ -79,6 +79,8 @@ pub struct Player {
     pub annotations: Arc<Vec<crate::api::annotations::Annotation>>,
     /// average colour of recent frames, for the ambient glow
     pub ambient: Option<Rgba>,
+    /// dominant edge colours (left, right, top) for cinema Ambilight
+    pub ambient_edges: Option<(Rgba, Rgba, Rgba)>,
     ambient_tick: u32,
     /// black bars found in recent frames, for the "Auto" aspect mode
     pub auto_crop: super::aspect::AutoCrop,
@@ -179,6 +181,7 @@ impl Player {
             search_focus_pending: false,
             annotations: Arc::new(Vec::new()),
             ambient: None,
+            ambient_edges: None,
             ambient_tick: 0,
             auto_crop: Default::default(),
             loop_video: s.loop_video,
@@ -314,11 +317,24 @@ impl Player {
                 if let Some(m) = &self.mpv {
                     if let Some(f) = m.take_frame() {
                         self.ambient_tick += 1;
-                        if self.ambient_tick % 12 == 1 && store::settings_snapshot().ambient_mode {
-                            if let Some(c) = average_color(&f.data, f.width, f.height) {
-                                let changed = self.ambient.map(|o| (o.r - c.r).abs() + (o.g - c.g).abs() + (o.b - c.b).abs() > 0.04).unwrap_or(true);
+                        if self.ambient_tick % 10 == 1 && store::settings_snapshot().ambient_mode {
+                            if let Some((c, left, right, top)) = sample_ambient_edges(&f.data, f.width, f.height) {
+                                let smoothed = self.ambient.map(|o| lerp_rgba(o, c, 0.28)).unwrap_or(c);
+                                let smoothed_edges = match self.ambient_edges {
+                                    Some((ol, or, ot)) => (
+                                        lerp_rgba(ol, left, 0.28),
+                                        lerp_rgba(or, right, 0.28),
+                                        lerp_rgba(ot, top, 0.28),
+                                    ),
+                                    None => (left, right, top),
+                                };
+                                let changed = self
+                                    .ambient
+                                    .map(|o| (o.r - smoothed.r).abs() + (o.g - smoothed.g).abs() + (o.b - smoothed.b).abs() > 0.025)
+                                    .unwrap_or(true);
+                                self.ambient = Some(smoothed);
+                                self.ambient_edges = Some(smoothed_edges);
                                 if changed {
-                                    self.ambient = Some(c);
                                     cx.emit(PlayerEvent::Ambient);
                                 }
                             }
@@ -639,6 +655,7 @@ impl Player {
         self.channel_speed_saved = false;
         self.annotations = Arc::new(Vec::new());
         self.ambient = None;
+        self.ambient_edges = None;
         self.auto_crop = Default::default();
         self.channel_id = video.channel_id.clone();
         self.audio_track = None;
@@ -1517,26 +1534,44 @@ fn scopeguard<F: FnMut()>(f: F) -> Guard<F> {
     Guard(f)
 }
 
-/// Average colour of a BGRA frame from a sparse sample grid, slightly brightened
-/// so dark scenes still give a visible glow.
-fn average_color(data: &[u8], w: u32, h: u32) -> Option<Rgba> {
-    if w < 4 || h < 4 || data.len() < (w * h * 4) as usize {
+fn lerp_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
+/// Samples dominant overall + edge (left, right, top) colours from a BGRA frame
+/// using a sparse low-CPU grid, slightly boosted for cinema Ambilight backlights.
+fn sample_ambient_edges(data: &[u8], w: u32, h: u32) -> Option<(Rgba, Rgba, Rgba, Rgba)> {
+    if w < 8 || h < 8 || data.len() < (w * h * 4) as usize {
         return None;
     }
-    let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
-    for gy in 0..12 {
-        for gx in 0..16 {
-            let x = (w - 1) * gx / 15;
-            let y = (h - 1) * gy / 11;
-            let i = ((y * w + x) * 4) as usize;
-            b += data[i] as u64;
-            g += data[i + 1] as u64;
-            r += data[i + 2] as u64;
-            n += 1;
+    let sample_region = |x0: u32, x1: u32, y0: u32, y1: u32| -> Rgba {
+        let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
+        for gy in 0..6 {
+            for gx in 0..6 {
+                let x = x0 + ((x1.saturating_sub(x0)) * gx / 5);
+                let y = y0 + ((y1.saturating_sub(y0)) * gy / 5);
+                let i = ((y.min(h - 1) * w + x.min(w - 1)) * 4) as usize;
+                b += data[i] as u64;
+                g += data[i + 1] as u64;
+                r += data[i + 2] as u64;
+                n += 1;
+            }
         }
-    }
-    let f = |v: u64| ((v as f32 / n as f32) / 255.0 * 1.25).min(1.0);
-    Some(Rgba { r: f(r), g: f(g), b: f(b), a: 1.0 })
+        let n = n.max(1) as f32;
+        let boost = |v: u64| ((v as f32 / n) / 255.0 * 1.28).min(1.0);
+        Rgba { r: boost(r), g: boost(g), b: boost(b), a: 1.0 }
+    };
+    let overall = sample_region(0, w - 1, 0, h - 1);
+    let left = sample_region(0, (w / 5).max(1), 0, h - 1);
+    let right = sample_region((w * 4 / 5).min(w - 1), w - 1, 0, h - 1);
+    let top = sample_region(0, w - 1, 0, (h / 4).max(1));
+    Some((overall, left, right, top))
 }
 
 fn strip_orig_suffix(code: &str) -> &str {

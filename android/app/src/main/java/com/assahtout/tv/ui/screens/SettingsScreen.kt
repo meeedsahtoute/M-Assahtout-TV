@@ -381,6 +381,13 @@ fun SettingsScreen(
                                 onClick = { save { it.copy(originalAudio = !it.originalAudio) } }
                             )
                         }
+                        item {
+                            TvButton(
+                                label = "Ambilight: ${onOff(settings.ambientMode)}",
+                                selected = settings.ambientMode,
+                                onClick = { save { it.copy(ambientMode = !it.ambientMode) } }
+                            )
+                        }
                     }
                     Text("Captions & Subtitle Styling", color = StColors.TextSecondary, fontSize = 13.sp)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

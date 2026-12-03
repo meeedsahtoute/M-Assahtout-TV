@@ -110,12 +110,18 @@ struct Glide {
     /// where the page is drawn now / where it's heading (offset.y, <= 0)
     shown: f32,
     target: f32,
+    velocity: f32,
     last: std::time::Instant,
     /// the last wheel event came from a touchpad
     precise: bool,
     /// a mouse wheel moved the page since the last frame (anything else that
     /// moves it, like dragging the scrollbar, is followed exactly)
     wheel: Option<std::time::Instant>,
+}
+
+/// Damped scroll velocity in `[-1.0, 1.0]` for tactile feed inertia effects.
+pub fn scroll_inertia(id: &'static str) -> f32 {
+    GLIDES.with(|g| g.borrow().get(id).map(|st| st.velocity).unwrap_or(0.0))
 }
 
 /// Scrolls the page on screen for PageUp/PageDown, Home/End, the arrow keys and
@@ -142,7 +148,7 @@ pub fn scroll_page_key(key: &str, shift: bool, window: &mut Window) -> bool {
     let now: f32 = handle.offset().y.into();
     GLIDES.with(|g| {
         let mut g = g.borrow_mut();
-        let st = g.entry(id).or_insert(Glide { shown: now, target: now, last: std::time::Instant::now(), precise: false, wheel: None });
+        let st = g.entry(id).or_insert(Glide { shown: now, target: now, velocity: 0.0, last: std::time::Instant::now(), precise: false, wheel: None });
         // from where it's already heading, so repeated presses add up
         let in_flight = (st.target - now).abs() > 0.5 && !st.precise;
         let from = if in_flight { st.target } else { now };
@@ -174,14 +180,20 @@ fn smooth_scroll(id: &'static str, handle: Rc<dyn PageScrollHandle>) -> impl Int
             let max: f32 = scroll_limit(handle.as_ref()).into();
             GLIDES.with(|g| {
                 let mut g = g.borrow_mut();
-                let st = g.entry(id).or_insert(Glide { shown: actual, target: actual, last: now, precise: false, wheel: None });
+                let st = g.entry(id).or_insert(Glide { shown: actual, target: actual, velocity: 0.0, last: now, precise: false, wheel: None });
                 let wheel = st.wheel.take();
                 let moved = actual - st.shown;
+                let dt = now.duration_since(st.last).as_secs_f32().clamp(0.001, 0.05);
                 if moved.abs() > 0.01 {
                     // something moved the page since the last frame
                     let Some(wheel_at) = wheel.filter(|_| !st.precise && moved.abs() <= 3000.0) else {
                         // touchpad, the scrollbar, or a jump (new page, scroll to top): follow it exactly
-                        *st = Glide { shown: actual, target: actual, last: now, precise: st.precise, wheel: None };
+                        let raw_v = (moved / dt / 4200.0).clamp(-1.0, 1.0);
+                        let next_v = st.velocity + (raw_v - st.velocity) * (1.0 - (-dt / 0.07).exp());
+                        *st = Glide { shown: actual, target: actual, velocity: next_v, last: now, precise: st.precise, wheel: None };
+                        if next_v.abs() > 0.015 {
+                            window.request_animation_frame();
+                        }
                         return;
                     };
                     if (st.target - st.shown).abs() < 0.5 {
@@ -191,10 +203,17 @@ fn smooth_scroll(id: &'static str, handle: Rc<dyn PageScrollHandle>) -> impl Int
                 }
                 st.target = st.target.clamp(-max.max(0.0), 0.0);
                 let gap = st.target - st.shown;
+                let raw_v = (gap / 280.0).clamp(-1.0, 1.0);
+                st.velocity += (raw_v - st.velocity) * (1.0 - (-dt / 0.06).exp());
                 if gap.abs() < 0.5 {
                     st.shown = st.target;
+                    st.velocity *= (-dt / 0.07).exp();
+                    if st.velocity.abs() > 0.01 {
+                        window.request_animation_frame();
+                    } else {
+                        st.velocity = 0.0;
+                    }
                 } else {
-                    let dt = now.duration_since(st.last).as_secs_f32().min(0.05);
                     st.shown += gap * (1.0 - (-dt / TAU).exp());
                     window.request_animation_frame();
                 }
