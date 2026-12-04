@@ -23,6 +23,14 @@ pub struct ConfusionHud {
     pub prev_speed: Option<f64>,
 }
 
+#[derive(Clone, Debug)]
+pub struct XRayHud {
+    pub timestamp_sec: f64,
+    pub scanning: bool,
+    pub result: Option<Result<assahtout_core::summary::XRayScanResult, String>>,
+    pub active_object: Option<String>,
+}
+
 enum MindWorkerMsg {
     Status(CameraStatus),
     Frame(WebcamFrame),
@@ -128,6 +136,9 @@ pub struct Player {
     pub dopamine_flash: Option<String>,
     dopamine_flash_task: Option<Task<()>>,
     test_cryo_task: Option<Task<()>>,
+    last_raw_frame: Option<(u32, u32, Vec<u8>)>,
+    pub xray_hud: Option<XRayHud>,
+    xray_serial: u64,
 }
 
 impl EventEmitter<PlayerEvent> for Player {}
@@ -243,6 +254,9 @@ impl Player {
             dopamine_flash: None,
             dopamine_flash_task: None,
             test_cryo_task: None,
+            last_raw_frame: None,
+            xray_hud: None,
+            xray_serial: 0,
         }
         .with_cx(cx)
     }
@@ -391,6 +405,9 @@ impl Player {
                         // a few looks a second are enough to follow the bars
                         if self.ambient_tick % 10 == 0 && store::settings_snapshot().aspect_mode == "auto" {
                             self.auto_crop.feed(super::aspect::detect_bars(&f.data, f.width, f.height));
+                        }
+                        if self.ambient_tick == 1 || self.ambient_tick % 15 == 0 {
+                            self.last_raw_frame = Some((f.width, f.height, f.data.clone()));
                         }
                         if let Some(buf) = image::RgbaImage::from_raw(f.width, f.height, f.data) {
                             let img = Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)]));
@@ -715,6 +732,8 @@ impl Player {
         self.dopamine_flash = None;
         self.dopamine_flash_task = None;
         self.test_cryo_task = None;
+        self.last_raw_frame = None;
+        self.xray_hud = None;
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
         }
@@ -1968,6 +1987,85 @@ impl Player {
         store::dopamine_vault_delete(id);
         self.dopamine_clips.retain(|c| c.id != id);
         cx.notify();
+    }
+
+    // ───── Laser X-Ray Vision Frame Scanner ─────
+
+    /// Sweeps a laser scanline over the video frame and calls Gemini Vision to extract
+    /// on-screen code snippets and scene concepts/objects (`X` hotkey / `X-Ray` button).
+    pub fn trigger_xray_scan(&mut self, cx: &mut Context<Self>) {
+        let Some(video) = self.video.clone() else {
+            return;
+        };
+        if self.xray_hud.as_ref().is_some_and(|x| x.scanning) {
+            return;
+        }
+        self.xray_serial = self.xray_serial.wrapping_add(1);
+        let scan_serial = self.xray_serial;
+        let load_serial = self.load_serial;
+        let cur_time = self.time;
+        let raw_frame = self.last_raw_frame.clone();
+        let snippet = self
+            .transcript
+            .as_ref()
+            .map(|idx| assahtout_core::summary::transcript_window(&idx.segments, cur_time, 12.0))
+            .unwrap_or_default();
+
+        if store::settings_snapshot().gemini_api_key.trim().is_empty() {
+            toast(cx, translate("Gemini API key missing — open Settings to enable X-Ray scanning"));
+        }
+
+        self.xray_hud = Some(XRayHud {
+            timestamp_sec: cur_time,
+            scanning: true,
+            result: None,
+            active_object: None,
+        });
+        cx.notify();
+
+        let title = video.title;
+        cx.spawn(async move |this, cx| {
+            let outcome = blocking(move || {
+                let png_b64 = raw_frame.and_then(|(w, h, data)| {
+                    mind_reader::encode_bgra_png_base64(&data, w, h, 640, 360)
+                });
+                assahtout_core::summary::scan_frame_xray(
+                    png_b64.as_deref(),
+                    &title,
+                    cur_time,
+                    &snippet,
+                )
+            })
+            .await;
+            let _ = this.update(cx, |p, cx| {
+                if p.load_serial != load_serial || p.xray_serial != scan_serial {
+                    return;
+                }
+                if let Some(hud) = p.xray_hud.as_mut() {
+                    hud.scanning = false;
+                    hud.result = Some(outcome);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn select_xray_object(&mut self, obj: String, cx: &mut Context<Self>) {
+        if let Some(hud) = self.xray_hud.as_mut() {
+            hud.active_object = if hud.active_object.as_deref() == Some(obj.as_str()) {
+                None
+            } else {
+                Some(obj)
+            };
+            cx.notify();
+        }
+    }
+
+    pub fn dismiss_xray_hud(&mut self, cx: &mut Context<Self>) {
+        if self.xray_hud.take().is_some() {
+            cx.notify();
+        }
     }
 }
 

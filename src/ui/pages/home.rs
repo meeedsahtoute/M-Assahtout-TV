@@ -715,14 +715,32 @@ impl Render for HomePage {
                 .child(empty_state("tv", "Nothing here yet", "", cx))
                 .into_any_element(),
             Load::Ready(_) => {
-                let inertia = crate::ui::widgets::scroll_inertia("home-scroll");
+                let scifi = store::settings_snapshot().sci_fi_physics;
+                let inertia = if scifi { crate::ui::widgets::scroll_inertia("home-scroll") } else { 0.0 };
                 let mut col = div()
                     .flex()
                     .flex_col()
                     .w_full()
                     .pt_2()
                     .pb_24()
-                    .gap(px(22. + inertia.abs() * 8.));
+                    .gap(px(22. + inertia.abs() * 12.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .pl(px(20.))
+                            .pr(px(24.))
+                            .pb_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text2)
+                                    .child(t("Home Feed")),
+                            )
+                            .child(sci_fi_physics_pill("home-scifi-physics", cx)),
+                    );
 
                 for (r_idx, shelf) in self.shelves.iter().enumerate() {
                     let active_c = self.active_col.get(r_idx).copied().unwrap_or(0);

@@ -2,6 +2,19 @@
 
 All notable changes to **M. ASSAHTOUT TV** are documented in this file.
 
+## [1.2.7] - 2026-12-04
+
+### Added — The Neural & Spacetime God-Mode Update ("Chaïtaneya Edition")
+- **Biometric Mind-Reader HUD**: Real-time Windows Media Foundation webcam tracking (`Cam: Active`) directly inside the Watch Page control bar with privacy-first default-OFF sensor locking.
+- **Cryo-Time Freeze**: Automatic frosted-glass playback pause when the viewer looks away (`>= 1.5s`) and instant resume when gaze returns, plus an instant `Test Cryo Freeze (3s)` preview button.
+- **AI Darija Confusion Explainer (`Shift+M`)**: Instant `-15s` rewind, `0.85x` playback slow-down, and crystal-clear Moroccan Darija explanation card powered by Gemini (`gemini-3.5-flash-lite` + fallback chain).
+- **Dopamine Vault (`Shift+D`)**: Laugh detection & one-click 10-second highlight clip capture (`[max(0, t - 10), t]`), persistent SQLite storage, and instant clip replay inside the Mind-Reader HUD.
+- **Spacetime Gravitational Scroll & Singularity Launch**: Toggleable `Sci-Fi Physics` feed pill enabling scroll-velocity Doppler stretch with cyan/amber chromatic glow, cursor gravitational lensing with accretion rings, and a `320ms` black-hole singularity launch animation into playback.
+- **Laser X-Ray Frame Scanner (`X`)**: Sweeping holographic laser scanline over the active video frame to extract on-screen code snippets (with one-click `Copy Code`) and identified scene objects/tools via Gemini Vision.
+
+### Fixed
+- Placed the `Mind-Reader` control pill cleanly outside `left.overflow_hidden()` in `src/player/view.rs` so it renders across all desktop window sizes, fixed `Shift+M` mute key collisions, guarded `Test Cryo Freeze (3s)` against premature auto-resume while the camera is active, and surfaced Gemini API errors cleanly in the Darija HUD.
+
 ## [1.2.6] - 2026-12-02
 
 ### Fixed

@@ -140,6 +140,8 @@ pub struct Settings {
     pub gemini_api_key: String,
     /// "Darija" | "Arabic" | "English" | "French"
     pub summary_language: String,
+    /// Spacetime gravitational scroll, cursor lensing, & singularity launch physics
+    pub sci_fi_physics: bool,
 }
 
 impl Default for Settings {
@@ -254,6 +256,7 @@ impl Default for Settings {
             hover_preview: true,
             gemini_api_key: String::new(),
             summary_language: "Darija".into(),
+            sci_fi_physics: true,
         }
     }
 }

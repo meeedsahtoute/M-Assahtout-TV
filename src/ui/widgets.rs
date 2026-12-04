@@ -124,6 +124,45 @@ pub fn scroll_inertia(id: &'static str) -> f32 {
     GLIDES.with(|g| g.borrow().get(id).map(|st| st.velocity).unwrap_or(0.0))
 }
 
+/// Damped scroll velocity of the currently active scrollable page (`[-1.0, 1.0]`).
+pub fn active_scroll_velocity() -> f32 {
+    if let Some((id, _)) = ACTIVE_PAGE.with(|a| a.borrow().clone()) {
+        return scroll_inertia(id);
+    }
+    GLIDES.with(|g| {
+        g.borrow()
+            .values()
+            .map(|st| st.velocity)
+            .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+            .unwrap_or(0.0)
+    })
+}
+
+static CURSOR_POS: parking_lot::Mutex<Option<Point<Pixels>>> = parking_lot::Mutex::new(None);
+
+/// Records the desktop pointer position for cursor gravitational lensing, returning
+/// true when the pointer moved far enough (`>= 10px`) to warrant a repaint.
+pub fn set_cursor_pos(pos: Point<Pixels>) -> bool {
+    let mut cur = CURSOR_POS.lock();
+    let changed = match *cur {
+        Some(prev) => {
+            let dx = f32::from(pos.x) - f32::from(prev.x);
+            let dy = f32::from(pos.y) - f32::from(prev.y);
+            dx * dx + dy * dy >= 100.0
+        }
+        None => true,
+    };
+    if changed {
+        *cur = Some(pos);
+    }
+    changed
+}
+
+/// Last known window pointer coordinate for cursor gravitational lensing.
+pub fn cursor_pos() -> Option<Point<Pixels>> {
+    *CURSOR_POS.lock()
+}
+
 /// Scrolls the page on screen for PageUp/PageDown, Home/End, the arrow keys and
 /// Space / Shift+Space. Returns false when the key isn't a scrolling key.
 pub fn scroll_page_key(key: &str, shift: bool, window: &mut Window) -> bool {

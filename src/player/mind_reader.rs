@@ -42,7 +42,6 @@ fn rgb_to_ycbcr(r: u8, g: u8, b: u8) -> (u8, u8, u8) {
 }
 
 /// Downsamples an RGB24 buffer using nearest-neighbor sampling up to `(max_w, max_h)`.
-#[cfg(any(target_os = "windows", test))]
 fn downsample_rgb(rgb: &[u8], sw: u32, sh: u32, max_w: u32, max_h: u32) -> (u32, u32, Vec<u8>) {
     let sw_u = sw as usize;
     let sh_u = sh as usize;
@@ -137,38 +136,43 @@ pub fn detect_viewer_presence(frame: &WebcamFrame) -> bool {
     skin_ratio >= 0.022 && dynamic_range >= 24 && mean_edge >= 2.5
 }
 
-/// Resizes an RGB24 frame down to at most `160x120` and encodes it as PNG base64
-/// for Gemini Vision mood checks.
-pub fn encode_png_base64(frame: &WebcamFrame) -> Option<String> {
-    let sw = frame.width as usize;
-    let sh = frame.height as usize;
-    if sw == 0 || sh == 0 || frame.rgb.len() < sw.saturating_mul(sh).saturating_mul(3) {
+fn encode_rgb_png_base64(rgb: &[u8], width: u32, height: u32, max_w: u32, max_h: u32) -> Option<String> {
+    let sw = width as usize;
+    let sh = height as usize;
+    if sw == 0 || sh == 0 || rgb.len() < sw.saturating_mul(sh).saturating_mul(3) {
         return None;
     }
-
-    let (tw, th, bytes): (u32, u32, Vec<u8>) = if sw <= 160 && sh <= 120 {
-        (frame.width, frame.height, frame.rgb[..sw * sh * 3].to_vec())
-    } else {
-        let tw = 160usize;
-        let th = ((sh * tw) / sw).clamp(1, 120);
-        let mut out = Vec::with_capacity(tw * th * 3);
-        for dy in 0..th {
-            let sy = (dy * sh) / th;
-            for dx in 0..tw {
-                let sx = (dx * sw) / tw;
-                let idx = (sy * sw + sx) * 3;
-                out.extend_from_slice(&frame.rgb[idx..idx + 3]);
-            }
-        }
-        (tw as u32, th as u32, out)
-    };
-
-    let mut png_bytes = Vec::with_capacity(12 * 1024);
+    let (tw, th, bytes) = downsample_rgb(rgb, width, height, max_w, max_h);
+    let mut png_bytes = Vec::with_capacity(16 * 1024);
     let encoder = image::codecs::png::PngEncoder::new(&mut png_bytes);
     encoder
         .write_image(&bytes, tw, th, image::ExtendedColorType::Rgb8)
         .ok()?;
     Some(base64::engine::general_purpose::STANDARD.encode(&png_bytes))
+}
+
+/// Resizes an RGB24 frame down to at most `160x120` and encodes it as PNG base64
+/// for Gemini Vision mood checks.
+pub fn encode_png_base64(frame: &WebcamFrame) -> Option<String> {
+    encode_rgb_png_base64(&frame.rgb, frame.width, frame.height, 160, 120)
+}
+
+/// Converts a `libmpv` BGRA frame buffer down to `<= (max_w, max_h)` and encodes as
+/// PNG base64 for Gemini Laser X-Ray frame scanning.
+pub fn encode_bgra_png_base64(bgra: &[u8], width: u32, height: u32, max_w: u32, max_h: u32) -> Option<String> {
+    let w = width as usize;
+    let h = height as usize;
+    let needed = w.checked_mul(h)?.checked_mul(4)?;
+    if w == 0 || h == 0 || bgra.len() < needed {
+        return None;
+    }
+    let mut rgb = Vec::with_capacity(w * h * 3);
+    for px in bgra[..needed].chunks_exact(4) {
+        rgb.push(px[2]);
+        rgb.push(px[1]);
+        rgb.push(px[0]);
+    }
+    encode_rgb_png_base64(&rgb, width, height, max_w, max_h)
 }
 
 /// Decodes YUYV (4:2:2) into tightly packed RGB24.

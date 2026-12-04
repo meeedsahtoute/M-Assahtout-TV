@@ -83,6 +83,8 @@ jobs:
       id-token: write       # sign the attestations (Sigstore)
       attestations: write   # store them on GitHub
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -116,6 +118,14 @@ jobs:
         run: |
           pre=()
           case "$VERSION" in *-*) pre=(--prerelease) ;; esac
+          TITLE="M. ASSAHTOUT TV $VERSION"
+          NOTES_FILE=".github/release_notes/${TAG}.md"
+          if [ -f "$NOTES_FILE" ]; then
+            FIRST_LINE=$(head -n 1 "$NOTES_FILE" | sed 's/^# *//')
+            if [ -n "$FIRST_LINE" ]; then
+              TITLE="$FIRST_LINE"
+            fi
+          fi
           if state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
             if [ "$state" != "true" ]; then
               echo "::error::release $TAG is already published; its files can't be replaced"
@@ -123,10 +133,19 @@ jobs:
             fi
             # a draft written by hand keeps its notes, gets the files, and is published
             gh release upload "$TAG" dist/* --clobber
-            gh release edit "$TAG" --draft=false
+            if [ -f "$NOTES_FILE" ]; then
+              gh release edit "$TAG" --draft=false --title "$TITLE" --notes-file "$NOTES_FILE"
+            else
+              gh release edit "$TAG" --draft=false
+            fi
           else
-            gh release create "$TAG" dist/* --draft=false --verify-tag "${pre[@]}" \
-              --title "M. ASSAHTOUT TV $VERSION" --generate-notes
+            if [ -f "$NOTES_FILE" ]; then
+              gh release create "$TAG" dist/* --draft=false --verify-tag "${pre[@]}" \
+                --title "$TITLE" --notes-file "$NOTES_FILE"
+            else
+              gh release create "$TAG" dist/* --draft=false --verify-tag "${pre[@]}" \
+                --title "$TITLE" --generate-notes
+            fi
           fi
 
           {

@@ -3,7 +3,7 @@ use super::*;
 use crate::i18n::{t, tf};
 use crate::api::types::*;
 use crate::store;
-use crate::ui::app::{MenuItem, Route, navigate, open_in_new_tab, open_menu};
+use crate::ui::app::{MenuItem, Route, launch_video, navigate, open_in_new_tab, open_menu};
 use gpui_kit::component::tooltip::Tooltip;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -314,6 +314,120 @@ fn record_card_parallax(id: &str, nx: f32, ny: f32) -> bool {
     true
 }
 
+fn card_bounds_state() -> &'static Mutex<HashMap<String, Bounds<Pixels>>> {
+    static BOUNDS: OnceLock<Mutex<HashMap<String, Bounds<Pixels>>>> = OnceLock::new();
+    BOUNDS.get_or_init(Default::default)
+}
+
+fn record_card_bounds(id: &str, bounds: Bounds<Pixels>) {
+    let mut map = card_bounds_state().lock();
+    if map.len() > 160 && !map.contains_key(id) {
+        map.clear();
+    }
+    map.insert(id.to_string(), bounds);
+}
+
+#[derive(Default)]
+struct CardPhysics {
+    dx: f32,
+    dy: f32,
+    stretch_y: f32,
+    border: Option<Hsla>,
+    shadow: Option<BoxShadow>,
+}
+
+fn compute_card_physics(id: &str) -> CardPhysics {
+    if !store::settings_snapshot().sci_fi_physics {
+        return CardPhysics::default();
+    }
+    let mut out = CardPhysics::default();
+
+    let v = crate::ui::widgets::active_scroll_velocity();
+    let speed = v.abs().clamp(0.0, 1.0);
+    if speed > 0.03 {
+        out.stretch_y = speed * 6.0;
+        out.dy += -v * 5.0;
+        let doppler_color = if v < 0.0 {
+            hsla(0.53, 0.96, 0.58, (speed * 0.72).min(0.72))
+        } else {
+            hsla(0.05, 0.96, 0.58, (speed * 0.72).min(0.72))
+        };
+        out.border = Some(doppler_color);
+        out.shadow = Some(BoxShadow {
+            color: doppler_color,
+            offset: point(px(0.), px(-v * 6.0)),
+            blur_radius: px(16.0 + speed * 14.0),
+            spread_radius: px(0.5),
+            inset: false,
+        });
+    }
+
+    if let Some(cursor) = crate::ui::widgets::cursor_pos() {
+        if let Some(bounds) = card_bounds_state().lock().get(id).copied() {
+            let cx_f = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
+            let cy_f = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
+            let dx = f32::from(cursor.x) - cx_f;
+            let dy = f32::from(cursor.y) - cy_f;
+            let dist = (dx * dx + dy * dy).sqrt();
+            const LENS_RADIUS: f32 = 260.0;
+            if dist > 1.0 && dist < LENS_RADIUS {
+                let norm = 1.0 - dist / LENS_RADIUS;
+                let pull = norm * norm;
+                out.dx += (dx / dist) * pull * 5.5;
+                out.dy += (dy / dist) * pull * 4.5;
+                let ring = hsla(0.53, 0.92, 0.66, (0.28 + pull * 0.64).min(0.92));
+                out.border = Some(ring);
+                out.shadow = Some(BoxShadow {
+                    color: hsla(0.53, 0.95, 0.60, (0.18 + pull * 0.42).min(0.60)),
+                    offset: point(px((dx / dist) * -pull * 3.0), px((dy / dist) * -pull * 3.0)),
+                    blur_radius: px(18.0 + pull * 16.0),
+                    spread_radius: px(pull * 1.5),
+                    inset: false,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Interactive header pill toggling Spacetime Gravitational Scroll, Lensing & Singularity Launch.
+pub fn sci_fi_physics_pill(id: &'static str, cx: &mut App) -> Stateful<Div> {
+    let enabled = store::settings_snapshot().sci_fi_physics;
+    let p = pal(cx);
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .h_8()
+        .px(px(12.))
+        .rounded_full()
+        .bg(if enabled { hsla(0.54, 0.65, 0.22, 0.72) } else { p.chip })
+        .border_1()
+        .border_color(if enabled { hsla(0.53, 0.95, 0.62, 0.72) } else { p.border })
+        .hover(move |s| s.bg(if enabled { hsla(0.54, 0.72, 0.28, 0.88) } else { p.hover }))
+        .cursor_pointer()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(if enabled { hsla(0.55, 0.90, 0.94, 1.0) } else { p.text2 })
+        .tooltip(|window, cx| {
+            Tooltip::new(t("Spacetime Gravitational Scroll, Cursor Lensing & Singularity Launch"))
+                .build(window, cx)
+        })
+        .child(
+            div()
+                .size(px(7.))
+                .rounded_full()
+                .bg(if enabled { hsla(0.52, 0.96, 0.62, 1.0) } else { hsla(0., 0., 1., 0.35) }),
+        )
+        .child(t("Sci-Fi Physics"))
+        .on_click(|_, _, cx| {
+            store::update_settings(|s| s.sci_fi_physics = !s.sci_fi_physics);
+            cx.refresh_windows();
+        })
+}
+
 pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App) -> AnyElement {
     if v.is_short {
         return shorts_card(v, width.min(px(240.)), cx);
@@ -326,6 +440,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
     let meta = meta_line(v);
     let show_avatar = show_channel && !store::settings_snapshot().hide_channel_avatars;
     let spot = card_parallax_offset(&v.id);
+    let phys = compute_card_physics(&v.id);
     let card_w_f = f32::from(width).max(1.0);
     let card_h_f = f32::from(h).max(1.0);
     let hover_shadow = BoxShadow {
@@ -335,18 +450,27 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
         spread_radius: px(1.),
         inset: false,
     };
+    let bounds_id = v.id.clone();
     let thumb_wrap = div()
         .id(SharedString::from(format!("vct-{}", v.id)))
         .relative()
         .w(width)
-        .h(h)
+        .h(h + px(phys.stretch_y))
+        .ml(px(phys.dx))
+        .mt(px(phys.dy))
         .rounded(px(12.) * (store::settings_snapshot().thumb_radius / 12.0))
         .border_1()
-        .border_color(hsla(0., 0., 1., 0.0))
+        .border_color(phys.border.unwrap_or_else(|| hsla(0., 0., 1., 0.0)))
+        .when_some(phys.shadow, |d, sh| d.shadow(vec![sh]))
+        .child(
+            canvas(move |b, _, _| record_card_bounds(&bounds_id, b), |_, _, _, _| {})
+                .absolute()
+                .size_full(),
+        )
         .group_hover("card", move |s| {
-            s.mt(px(-2. + spot.1 * 2.0))
-                .ml(px(spot.0 * 2.5))
-                .border_color(hsla(0., 0., 1., if p.dark { 0.34 } else { 0.22 }))
+            s.mt(px(-2. + spot.1 * 2.0 + phys.dy))
+                .ml(px(spot.0 * 2.5 + phys.dx))
+                .border_color(hsla(0.53, 0.92, 0.68, if p.dark { 0.55 } else { 0.36 }))
                 .shadow(vec![hover_shadow])
         })
         .on_mouse_move({
@@ -388,7 +512,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
         .cursor_pointer()
         .group("card")
         .on_aux_click(middle_click_tab(route.clone()))
-        .on_click(move |_, window, cx| navigate(route.clone(), window, cx))
+        .on_click(move |ev: &ClickEvent, window, cx| launch_video(route.clone(), ev.position(), window, cx))
         .child(thumb_wrap)
         .child(
             div()
@@ -800,7 +924,12 @@ pub fn grid_item(item: &Item, width: Pixels, show_channel: bool, cx: &mut App) -
 
 /// Grid layout: computes columns from available width.
 pub fn grid(items: Vec<AnyElement>, _avail: Pixels) -> Div {
-    div().flex().flex_wrap().gap_x_4().gap_y(grid_row_gap()).w_full().children(items)
+    let doppler = if store::settings_snapshot().sci_fi_physics {
+        crate::ui::widgets::active_scroll_velocity().abs() * 10.0
+    } else {
+        0.0
+    };
+    div().flex().flex_wrap().gap_x_4().gap_y(grid_row_gap() + px(doppler)).w_full().children(items)
 }
 
 pub fn grid_row_gap() -> Pixels {
@@ -866,16 +995,26 @@ pub fn cobalt_shelf_card(id_prefix: &str, item: &Item, square: bool, focused: bo
             };
             let meta = cobalt_meta_line(v);
             let v_menu = v.clone();
+            let phys = compute_card_physics(&v.id);
+            let bounds_id = v.id.clone();
             let thumb_box = div()
                 .relative()
                 .w(frame_w)
-                .h(frame_h)
+                .h(frame_h + px(phys.stretch_y))
+                .ml(px(phys.dx))
+                .mt(px(phys.dy))
                 .px(px(3.))
                 .py(px(3.))
                 .rounded(px(15.))
-                .bg(ring_color)
+                .bg(if focused { ring_color } else { phys.border.unwrap_or(ring_color) })
+                .when_some(phys.shadow, |d, sh| d.shadow(vec![sh]))
+                .child(
+                    canvas(move |b, _, _| record_card_bounds(&bounds_id, b), |_, _, _, _| {})
+                        .absolute()
+                        .size_full(),
+                )
                 .when(focused, |d| {
-                    d.mt(px(-3.)).shadow(vec![BoxShadow {
+                    d.mt(px(-3. + phys.dy)).shadow(vec![BoxShadow {
                         color: hsla(0., 0., 1., 0.24),
                         offset: point(px(0.), px(6.)),
                         blur_radius: px(22.),
@@ -884,9 +1023,9 @@ pub fn cobalt_shelf_card(id_prefix: &str, item: &Item, square: bool, focused: bo
                     }])
                 })
                 .when(!focused, |d| {
-                    d.hover(|s| {
-                        s.mt(px(-2.))
-                            .bg(hsla(0., 0., 1., 0.55))
+                    d.hover(move |s| {
+                        s.mt(px(-2. + phys.dy))
+                            .bg(hsla(0.53, 0.92, 0.68, 0.68))
                             .shadow(vec![BoxShadow {
                                 color: hsla(0., 0., 0., 0.45),
                                 offset: point(px(0.), px(8.)),
@@ -964,7 +1103,7 @@ pub fn cobalt_shelf_card(id_prefix: &str, item: &Item, square: bool, focused: bo
                     cx.stop_propagation();
                     open_menu(ev.position, video_menu_items(&v_menu), window, cx);
                 })
-                .on_click(move |_, window, cx| navigate(route.clone(), window, cx))
+                .on_click(move |ev: &ClickEvent, window, cx| launch_video(route.clone(), ev.position(), window, cx))
                 .child(thumb_box)
                 .child(text_col)
                 .into_any_element()
@@ -981,7 +1120,7 @@ pub fn cobalt_shelf_card(id_prefix: &str, item: &Item, square: bool, focused: bo
                 .gap(px(6.))
                 .cursor_pointer()
                 .on_aux_click(middle_click_tab(route.clone()))
-                .on_click(move |_, window, cx| navigate(route.clone(), window, cx))
+                .on_click(move |ev: &ClickEvent, window, cx| launch_video(route.clone(), ev.position(), window, cx))
                 .child(
                     div()
                         .w(frame_w)
@@ -1018,7 +1157,7 @@ pub fn cobalt_shelf_card(id_prefix: &str, item: &Item, square: bool, focused: bo
                 .gap(px(6.))
                 .cursor_pointer()
                 .on_aux_click(middle_click_tab(route.clone()))
-                .on_click(move |_, window, cx| navigate(route.clone(), window, cx))
+                .on_click(move |ev: &ClickEvent, window, cx| launch_video(route.clone(), ev.position(), window, cx))
                 .child(
                     div()
                         .w(frame_w)

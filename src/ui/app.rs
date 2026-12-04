@@ -214,6 +214,22 @@ pub fn navigate(route: Route, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Launches a video with a 320ms radial singularity implosion toward the clicked
+/// card's screen coordinates when `sci_fi_physics` is enabled.
+pub fn launch_video(route: Route, origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    if window.modifiers().secondary(cx) {
+        open_in_new_tab(route, false, window, cx);
+        return;
+    }
+    if store::settings_snapshot().sci_fi_physics && matches!(route, Route::Watch { .. } | Route::Shorts(_)) {
+        if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+            app.update(cx, |a, cx| a.start_singularity(origin, route.clone(), window, cx));
+            return;
+        }
+    }
+    navigate(route, window, cx);
+}
+
 /// Opens a page in a new tab, in the background unless `switch` is set.
 pub fn open_in_new_tab(route: Route, switch: bool, window: &mut Window, cx: &mut App) {
     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
@@ -606,7 +622,15 @@ pub struct AppView {
     rail_focus: Option<usize>,
     /// flagship 3.2s optical cinema startup splash overlay
     pub(super) splash: Option<super::splash::SplashState>,
+    singularity: Option<SingularityLaunch>,
+    singularity_serial: u64,
     _subs: Vec<Subscription>,
+}
+
+#[derive(Clone)]
+struct SingularityLaunch {
+    origin: Point<Pixels>,
+    serial: u64,
 }
 
 impl AppView {
@@ -800,10 +824,29 @@ impl AppView {
             rail_focus: None,
             space_down: false,
             splash: Some(super::splash::SplashState::start()),
+            singularity: None,
+            singularity_serial: 0,
             _subs: subs,
         };
         app.start_splash_loop(cx);
         app
+    }
+
+    fn start_singularity(&mut self, origin: Point<Pixels>, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        self.singularity_serial = self.singularity_serial.wrapping_add(1);
+        let serial = self.singularity_serial;
+        self.singularity = Some(SingularityLaunch { origin, serial });
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(320)).await;
+            let _ = this.update_in(cx, |a, window, cx| {
+                if a.singularity_serial == serial {
+                    a.singularity = None;
+                    a.go(route, window, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn start_splash_loop(&self, cx: &mut Context<Self>) {
@@ -1977,6 +2020,11 @@ impl AppView {
                 return;
             }
             let p = player(cx);
+            if p.read(cx).xray_hud.is_some() {
+                p.update(cx, |pl, cx| pl.dismiss_xray_hud(cx));
+                cx.notify();
+                return;
+            }
             if p.read(cx).confusion_hud.is_some() {
                 p.update(cx, |pl, cx| pl.dismiss_confusion_hud(false, cx));
                 cx.notify();
@@ -2193,6 +2241,10 @@ impl AppView {
                 }
                 ("d" | "D", true) => {
                     pl.capture_dopamine_clip("Manual Peak", cx);
+                    true
+                }
+                ("x" | "X", false) => {
+                    pl.trigger_xray_scan(cx);
                     true
                 }
  ("j", false) => {
@@ -3558,6 +3610,14 @@ impl Render for AppView {
             .font_family(".SystemUIFont")
             .on_key_down(cx.listener(Self::on_key))
             .on_key_up(cx.listener(Self::on_key_up))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                if !matches!(this.route, Route::Watch { .. } | Route::Shorts(_))
+                    && store::settings_snapshot().sci_fi_physics
+                    && crate::ui::widgets::set_cursor_pos(ev.position)
+                {
+                    cx.notify();
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|this, _, window, cx| this.back(window, cx)),
@@ -3654,6 +3714,59 @@ impl Render for AppView {
         }
         root = root.children(self.render_dl_panel(cx));
         root = root.children(self.render_menu(cx)).children(self.render_dialog(cx)).child(self.render_toasts(cx));
+        if let Some(ref s) = self.singularity {
+            let ox = f32::from(s.origin.x);
+            let oy = f32::from(s.origin.y);
+            let anim_id = SharedString::from(format!("singularity-{}", s.serial));
+            root = root.child(
+                deferred(
+                    div()
+                        .id("singularity-overlay")
+                        .absolute()
+                        .inset_0()
+                        .child(
+                            div()
+                                .id("singularity-bg")
+                                .absolute()
+                                .inset_0()
+                                .bg(hsla(0.64, 0.50, 0.04, 0.85))
+                                .with_animation(
+                                    SharedString::from(format!("singularity-bg-{}", s.serial)),
+                                    Animation::new(std::time::Duration::from_millis(320)).with_easing(ease_out_quint()),
+                                    |d, t| d.opacity(t),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("singularity-ring")
+                                .absolute()
+                                .rounded_full()
+                                .border_2()
+                                .border_color(hsla(0.53, 0.96, 0.68, 0.95))
+                                .bg(hsla(0.65, 0.65, 0.06, 0.88))
+                                .shadow(vec![BoxShadow {
+                                    color: hsla(0.53, 0.98, 0.62, 0.72),
+                                    offset: point(px(0.), px(0.)),
+                                    blur_radius: px(42.),
+                                    spread_radius: px(6.),
+                                    inset: false,
+                                }])
+                                .with_animation(
+                                    anim_id,
+                                    Animation::new(std::time::Duration::from_millis(320)).with_easing(ease_out_quint()),
+                                    move |d, t| {
+                                        let r = 840.0 * (1.0 - t) + 18.0;
+                                        d.left(px(ox - r * 0.5))
+                                            .top(px(oy - r * 0.5))
+                                            .size(px(r))
+                                            .opacity(0.25 + 0.75 * (1.0 - t * 0.3))
+                                    },
+                                ),
+                        ),
+                )
+                .with_priority(5),
+            );
+        }
         if self.splash.as_ref().is_some_and(|s| s.finished()) {
             self.splash = None;
         }

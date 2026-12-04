@@ -34,6 +34,10 @@
 
 ### Playback, Engine & Privacy
 - **Native Rust Core + Media3 ExoPlayer**: Separate adaptive 4K AV1 / VP9 / H.264 video and audio streams merged seamlessly via `MergingMediaSource` through `libassahtout_core.so` (`arm64-v8a` & `armeabi-v7a`).
+- **Neural & Spacetime God-Mode (`v1.2.7`)**:
+  - **Biometric Mind-Reader HUD**: Opt-in Windows Media Foundation webcam tracking with **Cryo-Time Freeze** (look-away auto-pause), **AI Darija Confusion Explainer (`Shift+M`)** (`-15s` rewind at `0.85x`), and **Dopamine Vault (`Shift+D`)** persistent 10s highlight bookmarking.
+  - **Spacetime Gravitational Scroll & Singularity Launch**: Toggleable `Sci-Fi Physics` engine with scroll-velocity Doppler chromatic warp, cursor gravitational lensing, and `320ms` black-hole card implosion into playback.
+  - **Laser X-Ray Frame Scanner (`X`)**: Holographic laser sweep that extracts visible code snippets (1-click **Copy Code**) and scene objects via Gemini Vision.
 - **Ad-Free & Clean Viewing**: Direct stream extraction with built-in **SponsorBlock**, **DeArrow** titles/thumbnails, and **Return YouTube Dislike** integration.
 - **Local-First Persistence**: Subscriptions, watch history, resume positions, playlists, and settings stored locally in SQLite—plus an optional LAN **Companion Web Server** (`:8787` with QR code in Settings) for sending URLs or importing subscriptions/cookies from your phone.
 - **Native Desktop App**: Multi-platform Rust + GPUI desktop frontend with libmpv playback, Picture-in-Picture, multi-tab browsing, and automated installers.

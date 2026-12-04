@@ -7,6 +7,7 @@
 use crate::api::{http, innertube, streams};
 use crate::store;
 use crate::transcript;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -516,6 +517,151 @@ pub fn explain_moment_darija(
     }
 }
 
+/// Structured output returned by the Laser X-Ray Vision frame scanner.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XRayScanResult {
+    pub summary: String,
+    pub code_blocks: Vec<String>,
+    pub objects: Vec<String>,
+}
+
+/// Parses a Gemini X-Ray scan response (JSON or fenced fallback) into [XRayScanResult].
+pub fn parse_xray_response(raw: &str) -> XRayScanResult {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return XRayScanResult::default();
+    }
+    let json_candidate = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .map(str::trim)
+        .and_then(|s| s.strip_suffix("```"))
+        .map(str::trim)
+        .unwrap_or(trimmed);
+
+    if let Ok(v) = serde_json::from_str::<Value>(json_candidate) {
+        let summary = v
+            .get("summary")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let code_blocks = v
+            .get("code_blocks")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .take(6)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let objects = v
+            .get("objects")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .take(10)
+                    .collect()
+            })
+            .unwrap_or_default();
+        return XRayScanResult {
+            summary,
+            code_blocks,
+            objects,
+        };
+    }
+
+    // Fallback: extract any fenced code blocks and treat remaining prose as summary.
+    let mut code_blocks = Vec::new();
+    let mut prose = String::new();
+    let mut rest = trimmed;
+    while let Some(start) = rest.find("```") {
+        prose.push_str(&rest[..start]);
+        let after_open = &rest[start + 3..];
+        let body_start = after_open.find('\n').map(|n| n + 1).unwrap_or(0);
+        let after_lang = &after_open[body_start..];
+        if let Some(end) = after_lang.find("```") {
+            let snippet = after_lang[..end].trim();
+            if !snippet.is_empty() && code_blocks.len() < 6 {
+                code_blocks.push(snippet.to_string());
+            }
+            rest = &after_lang[end + 3..];
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    prose.push_str(rest);
+    XRayScanResult {
+        summary: prose.trim().to_string(),
+        code_blocks,
+        objects: Vec::new(),
+    }
+}
+
+/// Scans the active video frame and/or transcript context with Gemini to extract
+/// visible code snippets, on-screen text, and identified objects/concepts.
+pub fn scan_frame_xray(
+    png_base64: Option<&str>,
+    title: &str,
+    pos_sec: f64,
+    transcript_snippet: &str,
+) -> Result<XRayScanResult, String> {
+    let key = store::settings_snapshot().gemini_api_key.trim().to_string();
+    if key.is_empty() {
+        return Err(
+            "No Gemini API key configured. Open Settings -> AI Summary (or scan the Companion QR) to enable Laser X-Ray scanning."
+                .to_string(),
+        );
+    }
+    let video_title = if title.trim().is_empty() {
+        "Untitled video"
+    } else {
+        title.trim()
+    };
+    let ts = fmt_ts((pos_sec.max(0.0) * 1000.0) as u64);
+    let snippet_note = if transcript_snippet.trim().is_empty() {
+        "(none)".to_string()
+    } else {
+        smart_truncate(transcript_snippet, 800)
+    };
+    let prompt = format!(
+        "Perform a precision Laser X-Ray scan on this video moment ({ts}) from \"{video_title}\".\n\
+         Recent transcript context:\n{snippet_note}\n\n\
+         Respond with valid JSON ONLY (no markdown fences around the outer object) matching:\n\
+         {{\"summary\":\"1 concise sentence describing what is shown or happening right now\",\
+         \"code_blocks\":[\"exact code, terminal command, URL, or key on-screen text visible in the frame (empty array if none)\"],\
+         \"objects\":[\"up to 8 distinct tools, languages, UI items, objects, or technical concepts visible\"]}}"
+    );
+
+    let mut parts = vec![json!({ "text": prompt })];
+    if let Some(b64) = png_base64.map(str::trim).filter(|s| !s.is_empty()) {
+        parts.push(json!({
+            "inlineData": {
+                "mimeType": "image/png",
+                "data": b64
+            }
+        }));
+    }
+    let payload = json!({
+        "contents": [{ "role": "user", "parts": parts }],
+        "generationConfig": { "temperature": 0.2, "maxOutputTokens": 700 }
+    });
+    let (status, body) = call_gemini_body(&key, &payload)?;
+    if !(200..300).contains(&status) {
+        return Err(api_error(status, &body));
+    }
+    let text = response_text(&body)
+        .ok_or_else(|| "Gemini returned an empty X-Ray scan. Try again.".to_string())?;
+    Ok(parse_xray_response(&text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -641,5 +787,19 @@ mod tests {
         assert!(win.contains("[0:28] right here"));
         assert!(win.contains("[0:35] just now"));
         assert!(!win.contains("future"));
+    }
+
+    #[test]
+    fn parses_xray_json_and_fenced_fallback() {
+        let fenced = "```json\n{\"summary\":\"Rust terminal\",\"code_blocks\":[\"cargo build --release\"],\"objects\":[\"Rust\",\"VS Code\"]}\n```";
+        let out = parse_xray_response(fenced);
+        assert_eq!(out.summary, "Rust terminal");
+        assert_eq!(out.code_blocks, vec!["cargo build --release"]);
+        assert_eq!(out.objects, vec!["Rust", "VS Code"]);
+
+        let plain = "Looking at main.rs:\n```rust\nfn main() {}\n```";
+        let fb = parse_xray_response(plain);
+        assert_eq!(fb.summary, "Looking at main.rs:");
+        assert_eq!(fb.code_blocks, vec!["fn main() {}"]);
     }
 }

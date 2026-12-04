@@ -710,12 +710,26 @@ impl Render for PlayerView {
         if self.summary_open {
             root = root.child(self.render_summary(cx));
         }
-        let (cryo_on, has_confusion, flash_msg) = {
+        let (cryo_on, has_confusion, flash_msg, xray_scanning, has_xray) = {
             let pl = self.player.read(cx);
-            (pl.cryo_freeze, pl.confusion_hud.is_some(), pl.dopamine_flash.clone())
+            (
+                pl.cryo_freeze,
+                pl.confusion_hud.is_some(),
+                pl.dopamine_flash.clone(),
+                pl.xray_hud.as_ref().is_some_and(|x| x.scanning),
+                pl.xray_hud.is_some(),
+            )
         };
         if cryo_on && !mini && !self.pip {
             root = root.child(self.render_cryo_freeze(cx));
+        }
+        if xray_scanning && !mini && !self.pip {
+            root = root.child(self.render_xray_laser());
+        }
+        if has_xray && !mini && !self.pip {
+            if let Some(el) = self.render_xray_hud(cx) {
+                root = root.child(el);
+            }
         }
         if has_confusion && !mini && !self.pip {
             if let Some(el) = self.render_confusion_hud(cx) {
@@ -1100,6 +1114,8 @@ impl PlayerView {
         let mind_on = pl.mind_reader;
         let mind_cam = pl.mind_camera_status.clone();
         let vault_count = pl.dopamine_clips.len();
+        let xray_scanning = pl.xray_hud.as_ref().is_some_and(|x| x.scanning);
+        let xray_open = pl.xray_hud.is_some();
         let channel_speed = pl.base_speed;
         let channel_speed_saved = pl.channel_speed_saved;
         let channel_name = pl.video.as_ref().map(|v| v.channel_name.clone()).filter(|n| !n.is_empty());
@@ -1463,12 +1479,52 @@ impl PlayerView {
                 }))
         });
 
+        let xray_btn = (!self.mini && !self.pip).then(|| {
+            div()
+                .id("c-xray")
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(5.))
+                .h_8()
+                .px(px(10.))
+                .rounded_full()
+                .bg(if xray_open {
+                    hsla(0.47, 0.78, 0.24, 0.85)
+                } else {
+                    hsla(0., 0., 1., 0.12)
+                })
+                .border_1()
+                .border_color(if xray_open {
+                    hsla(0.47, 0.96, 0.62, 0.88)
+                } else {
+                    hsla(0., 0., 1., 0.22)
+                })
+                .hover(|s| s.bg(hsla(0.47, 0.75, 0.30, 0.85)))
+                .cursor_pointer()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(if xray_scanning { hsla(0.45, 0.88, 0.67, 1.0) } else { white() })
+                .whitespace_nowrap()
+                .tooltip(|window, cx| {
+                    component::tooltip::Tooltip::new(translate("Laser X-Ray Frame Scanner (X)"))
+                        .build(window, cx)
+                })
+                .child(icon("zap").size_4().text_color(if xray_open { hsla(0.45, 0.72, 0.55, 1.0) } else { white() }))
+                .child("X-Ray")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.player.update(cx, |p, cx| p.trigger_xray_scan(cx));
+                    this.poke(cx);
+                }))
+        });
+
         let right = div()
             .flex()
             .flex_none()
             .items_center()
             .gap_1()
             .children(mind_btn)
+            .children(xray_btn)
             .when_some(jump_to.filter(|_| bar_w >= 620.0), |d, t| {
                 d.child(
                     div()
@@ -2781,6 +2837,277 @@ impl PlayerView {
                 )
                 .with_animation(
                     "confusion-hud-in",
+                    Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+                    |d, t| d.opacity(t),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Sweeping sci-fi laser scanline rendered over the video viewport during X-Ray analysis.
+    fn render_xray_laser(&self) -> impl IntoElement {
+        div()
+            .id("xray-laser-layer")
+            .absolute()
+            .inset_0()
+            .bg(hsla(0.47, 0.75, 0.14, 0.14))
+            .child(
+                div()
+                    .id("xray-laser-beam")
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .h(px(3.))
+                    .bg(hsla(0.47, 0.98, 0.62, 0.95))
+                    .shadow(vec![BoxShadow {
+                        color: hsla(0.47, 0.98, 0.60, 0.85),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(22.),
+                        spread_radius: px(4.),
+                        inset: false,
+                    }])
+                    .with_animation(
+                        "xray-sweep",
+                        Animation::new(Duration::from_millis(1200)).repeat(),
+                        |d, t| {
+                            let p = if t < 0.5 { t * 2.0 } else { (1.0 - t) * 2.0 };
+                            d.top(relative(p * 0.96))
+                        },
+                    ),
+            )
+    }
+
+    /// Holographic X-Ray Vision HUD showing extracted code snippets (Copy Code) and scene badges.
+    fn render_xray_hud(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let hud = self.player.read(cx).xray_hud.clone()?;
+        let ts_label = format_duration(hud.timestamp_sec.round() as u64);
+        let body = match &hud.result {
+            None => div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .py_2()
+                .text_xs()
+                .text_color(rgb(0x6ee7b7))
+                .child(icon("loader-circle").size_4().text_color(rgb(0x34d399)))
+                .child("Sweeping laser frame & extracting code / objects via Gemini…")
+                .into_any_element(),
+            Some(Err(err)) => div()
+                .text_xs()
+                .text_color(rgb(0xff8a80))
+                .child(err.clone())
+                .into_any_element(),
+            Some(Ok(scan)) => {
+                let mut content = div().flex().flex_col().gap_3();
+                if !scan.summary.is_empty() {
+                    content = content.child(
+                        div()
+                            .text_xs()
+                            .line_height(px(18.))
+                            .text_color(rgb(0xe2e8f0))
+                            .child(scan.summary.clone()),
+                    );
+                }
+                if !scan.objects.is_empty() {
+                    let active = hud.active_object.clone();
+                    content = content.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(0x67e8f9))
+                                    .child("IDENTIFIED OBJECTS & CONCEPTS"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(6.))
+                                    .children(scan.objects.iter().enumerate().map(|(i, obj)| {
+                                        let is_sel = active.as_deref() == Some(obj.as_str());
+                                        let obj_click = obj.clone();
+                                        div()
+                                            .id(SharedString::from(format!("xray-obj-{i}")))
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_full()
+                                            .bg(if is_sel {
+                                                hsla(0.47, 0.85, 0.36, 0.85)
+                                            } else {
+                                                hsla(0.53, 0.65, 0.22, 0.55)
+                                            })
+                                            .border_1()
+                                            .border_color(if is_sel {
+                                                hsla(0.47, 0.96, 0.64, 0.95)
+                                            } else {
+                                                hsla(0.53, 0.85, 0.58, 0.45)
+                                            })
+                                            .hover(|s| s.bg(hsla(0.47, 0.78, 0.34, 0.82)))
+                                            .cursor_pointer()
+                                            .text_xs()
+                                            .text_color(white())
+                                            .child(obj.clone())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let chosen = obj_click.clone();
+                                                crate::ui::copy_to_clipboard(chosen.clone(), cx);
+                                                this.player.update(cx, |p, cx| p.select_xray_object(chosen, cx));
+                                            }))
+                                    })),
+                            ),
+                    );
+                }
+                if !scan.code_blocks.is_empty() {
+                    content = content.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(0x6ee7b7))
+                                    .child("EXTRACTED CODE & ON-SCREEN TEXT"),
+                            )
+                            .children(scan.code_blocks.iter().enumerate().map(|(i, code)| {
+                                let code_copy = code.clone();
+                                div()
+                                    .rounded_lg()
+                                    .bg(hsla(0.60, 0.35, 0.06, 0.92))
+                                    .border_1()
+                                    .border_color(hsla(0.47, 0.72, 0.42, 0.42))
+                                    .p_2()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(hsla(0., 0., 1., 0.52))
+                                                    .child(format!("Snippet #{}", i + 1)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(SharedString::from(format!("xray-copy-{i}")))
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .px_2()
+                                                    .py_1()
+                                                    .rounded_full()
+                                                    .bg(hsla(0.47, 0.72, 0.30, 0.78))
+                                                    .hover(|s| s.bg(hsla(0.47, 0.80, 0.38, 0.95)))
+                                                    .cursor_pointer()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(white())
+                                                    .child(icon("copy").size_4().text_color(white()))
+                                                    .child(translate("Copy Code"))
+                                                    .on_click(move |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                        crate::ui::copy_to_clipboard(code_copy.clone(), cx);
+                                                        crate::ui::toast(cx, translate("Code copied"));
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .line_height(px(17.))
+                                            .text_color(rgb(0xa7f3d0))
+                                            .child(code.clone()),
+                                    )
+                            })),
+                    );
+                } else if scan.objects.is_empty() && scan.summary.is_empty() {
+                    content = content.child(
+                        div()
+                            .text_xs()
+                            .text_color(hsla(0., 0., 1., 0.6))
+                            .child("No visible code or scene objects detected at this timestamp."),
+                    );
+                }
+                content.into_any_element()
+            }
+        };
+
+        Some(
+            div()
+                .id("xray-hud")
+                .absolute()
+                .top_4()
+                .left_4()
+                .w(px(420.))
+                .max_w(px(440.))
+                .max_h(px(430.))
+                .overflow_y_scroll()
+                .p_4()
+                .rounded_2xl()
+                .bg(hsla(0.55, 0.45, 0.08, 0.93))
+                .border_1()
+                .border_color(hsla(0.47, 0.92, 0.58, 0.65))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(icon("zap").size_4().text_color(rgb(0x34d399)))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(rgb(0x6ee7b7))
+                                                .child("LASER X-RAY SCANNER"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(hsla(0., 0., 1., 0.58))
+                                                .child(format!("{ts_label} • Hotkey X")),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(icon_button("xray-rescan", "refresh-cw", cx).on_click(cx.listener(|this, _, _, cx| {
+                                    this.player.update(cx, |p, cx| p.trigger_xray_scan(cx));
+                                })))
+                                .child(icon_button("xray-close", "x", cx).on_click(cx.listener(|this, _, _, cx| {
+                                    this.player.update(cx, |p, cx| p.dismiss_xray_hud(cx));
+                                }))),
+                        ),
+                )
+                .child(body)
+                .with_animation(
+                    "xray-hud-in",
                     Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
                     |d, t| d.opacity(t),
                 )
