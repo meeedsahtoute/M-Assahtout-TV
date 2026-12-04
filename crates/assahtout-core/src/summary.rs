@@ -468,6 +468,7 @@ pub fn explain_moment_darija(
     }
 
     let key = settings.gemini_api_key.trim();
+    let mut gemini_err: Option<String> = None;
     if !key.is_empty() {
         let context = if snippet.is_empty() {
             format!("(لا يوجد نص مكتوب، عنوان الفيديو: {video_title})")
@@ -485,21 +486,32 @@ pub fn explain_moment_darija(
             "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
             "generationConfig": { "temperature": 0.35, "maxOutputTokens": 280 }
         });
-        if let Ok((status, body)) = call_gemini_body(key, &payload) {
-            if (200..300).contains(&status) {
+        match call_gemini_body(key, &payload) {
+            Ok((status, body)) if (200..300).contains(&status) => {
                 if let Some(answer) = response_text(&body) {
                     return answer;
                 }
+                gemini_err = Some("Gemini returned an empty response.".to_string());
+            }
+            Ok((status, body)) => {
+                gemini_err = Some(api_error(status, &body));
+            }
+            Err(err) => {
+                gemini_err = Some(err);
             }
         }
     }
 
+    let suffix = match gemini_err {
+        Some(err) => format!("\n\n⚠️ {err}"),
+        None => "\n(زيد مفتاح Gemini فالإعدادات باش نشرح ليك بالدارجة أوتوماتيكياً)".to_string(),
+    };
     if snippet.is_empty() {
-        "رجعنا ليك 15 ثانية اللور ونقصنا السرعة لـ 0.85x باش تعاود تسمع هاد اللقطة بشوية.\n(زيد مفتاح Gemini فالإعدادات باش نشرح ليك بالدارجة أوتوماتيكياً)".to_string()
+        format!("رجعنا ليك 15 ثانية اللور ونقصنا السرعة لـ 0.85x باش تعاود تسمع هاد اللقطة بشوية.{suffix}")
     } else {
         let compact = smart_truncate(&snippet, 420);
         format!(
-            "رجعنا ليك 15 ثانية اللور ونقصنا السرعة لـ 0.85x باش تركز مزيان.\n\nآخر ما تقال فهاد اللحظة:\n{compact}"
+            "رجعنا ليك 15 ثانية اللور ونقصنا السرعة لـ 0.85x باش تركز مزيان.\n\nآخر ما تقال فهاد اللحظة:\n{compact}{suffix}"
         )
     }
 }

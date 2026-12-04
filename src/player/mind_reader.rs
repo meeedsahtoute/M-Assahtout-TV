@@ -134,7 +134,7 @@ pub fn detect_viewer_presence(frame: &WebcamFrame) -> bool {
     let skin_ratio = skin_hits as f32 / samples as f32;
     let mean_edge = edge_sum as f32 / samples as f32;
 
-    skin_ratio >= 0.02 && (dynamic_range >= 22 || mean_edge >= 2.5)
+    skin_ratio >= 0.022 && dynamic_range >= 24 && mean_edge >= 2.5
 }
 
 /// Resizes an RGB24 frame down to at most `160x120` and encodes it as PNG base64
@@ -435,7 +435,7 @@ mod win_cap {
                     }
                     Err(e) => {
                         decode_errors += 1;
-                        if !got_any && decode_errors >= 5 {
+                        if (!got_any && decode_errors >= 5) || decode_errors >= 15 {
                             let _ = camera.stop_stream();
                             return Err(format!("Unsupported webcam frame format: {e}"));
                         }
@@ -443,7 +443,7 @@ mod win_cap {
                 },
                 Err(e) => {
                     decode_errors += 1;
-                    if !got_any && decode_errors >= 5 {
+                    if (!got_any && decode_errors >= 5) || decode_errors >= 15 {
                         let _ = camera.stop_stream();
                         return Err(format!("Webcam read error: {e}"));
                     }

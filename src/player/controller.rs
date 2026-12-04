@@ -1703,7 +1703,7 @@ impl Player {
         }
 
         self.away_since = None;
-        if self.cryo_freeze {
+        if self.cryo_freeze && self.test_cryo_task.is_none() {
             self.cryo_freeze = false;
             if self.paused_by_cryo {
                 self.set_paused(false);
